@@ -52,6 +52,8 @@ export default function LobbyScreen() {
   const createScale = useSharedValue(1);
   const joinScale = useSharedValue(1);
   const vsAiScale = useSharedValue(1);
+  const quickScale = useSharedValue(1);
+  const quickStyle = useAnimatedStyle(() => ({ transform: [{ scale: quickScale.value }] }));
   const createStyle = useAnimatedStyle(() => ({ transform: [{ scale: createScale.value }] }));
   const joinStyle = useAnimatedStyle(() => ({ transform: [{ scale: joinScale.value }] }));
   const vsAiStyle = useAnimatedStyle(() => ({ transform: [{ scale: vsAiScale.value }] }));
@@ -135,6 +137,15 @@ export default function LobbyScreen() {
     createMatch({ data: {} });
   };
 
+  const handleQuickPlay = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    quickScale.value = withSequence(
+      withTiming(0.95, { duration: 100 }),
+      withTiming(1, { duration: 100 }),
+    );
+    router.push("/(game)/quick-play");
+  };
+
   const handlePlayVsAi = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     vsAiScale.value = withSequence(
@@ -189,9 +200,12 @@ export default function LobbyScreen() {
 
   const handleEndMatch = (match: MyMatchItem) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const isQuickInProgress = match.visibility === "quick" && match.status === "in_progress";
     Alert.alert(
-      "End Match",
-      "This will end the match for all players. Are you sure?",
+      isQuickInProgress ? "Leave Match" : "End Match",
+      isQuickInProgress
+        ? "Leaving counts as a loss and your opponent wins. Are you sure?"
+        : "This will end the match for all players. Are you sure?",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -269,6 +283,25 @@ export default function LobbyScreen() {
           <MaterialCommunityIcons name="cards" size={48} color={Colors.brand} />
           <Text style={styles.heroTitle}>Arena</Text>
           <Text style={styles.heroSubtitle}>Choose your path to glory</Text>
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.delay(180).duration(600)} style={quickStyle}>
+          <Pressable
+            onPress={handleQuickPlay}
+            style={({ pressed }) => [styles.actionCardInner, styles.quickCard, pressed && { opacity: 0.85 }]}
+            testID="quick-play-button"
+          >
+            <LinearGradient colors={Gradients.panelRaised} style={styles.vsAiCardGradient}>
+              <View style={[styles.actionIconBg, styles.vsAiIconBg, { backgroundColor: "rgba(200,155,60,0.18)" }]}>
+                <MaterialCommunityIcons name="sword-cross" size={26} color={Colors.brand} />
+              </View>
+              <View style={styles.vsAiTextCol}>
+                <Text style={styles.actionTitle}>Quick Play</Text>
+                <Text style={styles.actionDesc}>Get matched with another player for a 1v1</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+            </LinearGradient>
+          </Pressable>
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(250).duration(600)} style={styles.cardsRow}>
@@ -434,7 +467,9 @@ export default function LobbyScreen() {
               <View key={match.matchId} style={styles.matchCard} testID={`my-match-card-${match.matchId}`}>
                 <View style={styles.matchCardLeft}>
                   <View style={styles.matchCardHeader}>
-                    <Text style={styles.matchCode}>Match {match.inviteCode}</Text>
+                    <Text style={styles.matchCode}>
+                      {match.visibility === "quick" ? "Quick Play" : `Match ${match.inviteCode}`}
+                    </Text>
                     <View
                       style={[
                         styles.statusBadge,
@@ -584,6 +619,9 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: Colors.textSecondary,
     lineHeight: 18,
+  },
+  quickCard: {
+    borderColor: "rgba(200,155,60,0.45)",
   },
   vsAiCardGradient: {
     flexDirection: "row",

@@ -94,9 +94,9 @@ export async function applyResultAndBroadcast(
   if (isGameOver(newState)) {
     const winner = getWinner(newState);
     await Promise.all([
-      saveEngineState(matchId, newState).then(() =>
-        winner ? finishMatch(matchId, winner) : Promise.resolve(),
-      ),
+      saveEngineState(matchId, newState).then(async () => {
+        if (winner) await finishMatch(matchId, winner);
+      }),
       logAction(matchId, actorUserId, action, newState.turnNumber, handsSnapshot),
     ]);
 
