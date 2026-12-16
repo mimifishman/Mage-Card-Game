@@ -23,6 +23,7 @@ import { kickBotRunner, markHumanActivity } from "../bot/runner";
 import { SELECTABLE_PERSONA_KEYS, RANDOM_PERSONA_KEY, personaForMatch } from "../game/bot";
 import { withMatchLock } from "../lib/matchLock";
 import { quickPlayQueue } from "../services/quickPlay";
+import { getOrCreateRematch } from "../services/rematch";
 
 type MatchPlayersData = NonNullable<Awaited<ReturnType<typeof getMatchWithPlayers>>>;
 
@@ -406,19 +407,27 @@ router.post("/:id/rematch", async (req: Request, res: Response) => {
       return;
     }
 
-    const newMatchId = await createRematch(id);
-
-    // Vs-AI rematches skip the waiting room: start immediately and wake the bot.
+    // Both players may press Rematch: everyone gets the same room.
     const botIds = botUserIds(data);
-    if (botIds.length > 0) {
-      const started = await initializeAndStartMatch(newMatchId);
-      if (!started.ok) {
-        req.log.error({ matchId: newMatchId, error: started.error }, "Failed to start vs-AI rematch");
-        res.status(500).json({ error: "Failed to start rematch" });
-        return;
-      }
-      kickBotRunner(newMatchId, botIds);
-    }
+    const { matchId: newMatchId } = await getOrCreateRematch(id, {
+      create: async () => {
+        const createdId = await createRematch(id);
+        // Vs-AI rematches skip the waiting room: start immediately and wake the bot.
+        if (botIds.length > 0) {
+          const started = await initializeAndStartMatch(createdId);
+          if (!started.ok) {
+            req.log.error({ matchId: createdId, error: started.error }, "Failed to start vs-AI rematch");
+            throw new Error("Failed to start rematch");
+          }
+          kickBotRunner(createdId, botIds);
+        }
+        return createdId;
+      },
+      isOpen: async (matchId) => {
+        const existing = await getMatchWithPlayers(matchId);
+        return existing?.match.status === "waiting" || existing?.match.status === "in_progress";
+      },
+    });
 
     broadcastToMatch(id, { type: "rematch", matchId: newMatchId });
 

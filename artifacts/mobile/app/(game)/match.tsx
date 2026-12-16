@@ -251,6 +251,9 @@ export default function MatchScreen() {
   // Winner mirrored in a ref so long-lived closures (the WS handler) can read
   // it without going stale.
   const revealWinnerRef = useRef<string | null>(null);
+  // Set when the other player starts a rematch while we're still here, so the
+  // results screen can go straight to that room.
+  const rematchMatchIdRef = useRef<string | null>(null);
   const [gameOverReveal, setGameOverReveal] = useState<{ winnerUserId: string | null } | null>(null);
 
   // Duel tracking: snapshot each duel when it starts so we can diff courts +
@@ -404,6 +407,7 @@ export default function MatchScreen() {
           matchId: matchId ?? "",
           winnerUserId: winnerUserId ?? "",
           players: playersParamRef.current,
+          ...(rematchMatchIdRef.current ? { rematchMatchId: rematchMatchIdRef.current } : {}),
         },
       });
     },
@@ -478,6 +482,7 @@ export default function MatchScreen() {
             type: string;
             state?: PlayerGameView;
             winnerUserId?: string | null;
+            matchId?: string;
             lastAction?: { actorUserId: string; action: GameActionRequest };
           };
           if (
@@ -504,6 +509,7 @@ export default function MatchScreen() {
           // final board, move along to the results screen — its existing
           // rematch-room discovery takes over from there.
           if (msg.type === "rematch" && revealShownRef.current) {
+            if (msg.matchId) rematchMatchIdRef.current = msg.matchId;
             navigateToGameOver(revealWinnerRef.current);
           }
         } catch {
