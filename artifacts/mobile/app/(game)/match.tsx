@@ -383,7 +383,7 @@ export default function MatchScreen() {
     const order = gameState?.turnOrder ?? [];
     if (order.length) {
       return JSON.stringify(
-        order.map((uid, i) => ({ userId: uid, displayName: displayNames[uid] ?? gameState?.players[uid]?.displayName ?? uid.slice(0, 8), seatIndex: i })),
+        order.map((uid, i) => ({ userId: uid, displayName: displayNames[uid] ?? uid.slice(0, 8), seatIndex: i })),
       );
     }
     return "";
@@ -571,10 +571,7 @@ export default function MatchScreen() {
       const actor = la.actorUserId;
       const a = la.action as GameActionRequest & { blocks?: Record<string, unknown> };
       const selfId = user?.id ?? "";
-      // The match's player list can still be loading when the first push lands;
-      // the game view carries every player's name, so fall back to it.
-      const nameOf = (id: string) =>
-        id === selfId ? "You" : (displayNames[id] ?? view.players[id]?.displayName ?? id.slice(0, 8));
+      const nameOf = (id: string) => (id === selfId ? "You" : (displayNames[id] ?? id.slice(0, 8)));
       const lbl = (id?: string) => (id ? cardLabel(id) : "a card");
       // Name a Royal with its totals from the fresh view; a Royal already gone
       // from the court (destroyed by this very action) falls back to its card.
@@ -703,9 +700,7 @@ export default function MatchScreen() {
     if (!gameState) return;
     const effectMyId = user?.id ?? "";
     const nameOf = (id: string) =>
-      id === effectMyId
-        ? "You"
-        : (displayNames[id] ?? gameState.players[id]?.displayName ?? id.slice(0, 8));
+      id === effectMyId ? "You" : (displayNames[id] ?? id.slice(0, 8));
 
     const finalize = (snap: NonNullable<typeof duelSnapshotRef.current>) => {
       const atkName = nameOf(snap.attackerId);
@@ -1029,9 +1024,7 @@ export default function MatchScreen() {
     const prevPlayers = prevPlayersRef.current;
     const effectMyId = user?.id ?? "";
     const nameOf = (id: string) =>
-      id === effectMyId
-        ? "You"
-        : (displayNames[id] ?? gameState.players[id]?.displayName ?? id.slice(0, 8));
+      id === effectMyId ? "You" : (displayNames[id] ?? id.slice(0, 8));
     // Possessive that reads naturally for "You": "your" vs "Bob's".
     const possOf = (id: string) => (id === effectMyId ? "your" : `${nameOf(id)}'s`);
     // Possessive when the owner is also the actor: "your own" / "Bob's own".
@@ -1299,7 +1292,7 @@ export default function MatchScreen() {
           const localMyId = user?.id ?? "";
           message = passedId === localMyId
             ? "You had no cards to play"
-            : `${displayNames[passedId] ?? gameState?.players[passedId]?.displayName ?? passedId.slice(0, 8)} had no cards to play`;
+            : `${displayNames[passedId] ?? passedId.slice(0, 8)} had no cards to play`;
         }
 
         // After a duel the result panel carries the details — toast only the
@@ -1747,7 +1740,7 @@ export default function MatchScreen() {
   const showDuelStage = inDuel && !!duelCtx;
 
   const nameFor = (id: string) =>
-    id === myId ? "You" : (displayNames[id] ?? gameState?.players[id]?.displayName ?? id.slice(0, 8));
+    id === myId ? "You" : (displayNames[id] ?? id.slice(0, 8));
   const possFor = (id: string) => (id === myId ? "your" : `${nameFor(id)}'s`);
   const activePlayerName = nameFor(gameState.activePlayerId);
   const clubAttackerName = pendingClub ? nameFor(pendingClub.attackerPlayerId) : "";
@@ -2137,7 +2130,7 @@ export default function MatchScreen() {
       <Seat
         key={opp.id}
         player={opp}
-        displayName={displayNames[opp.id] ?? gameState?.players[opp.id]?.displayName ?? opp.id.slice(0, 8)}
+        displayName={displayNames[opp.id] ?? opp.id.slice(0, 8)}
         color={colorOf(opp.id)}
         isTurnHolder={!!waitingOn[opp.id]}
         statusChip={waitingOn[opp.id] ?? null}
@@ -2790,7 +2783,7 @@ export default function MatchScreen() {
           <View style={styles.revealPanel}>
             <View style={styles.revealHeader}>
               <Text style={styles.revealTitle}>
-                {displayNames[revealedHandPlayerId] ?? gameState?.players[revealedHandPlayerId]?.displayName ?? revealedHandPlayerId.slice(0, 8)}'s hand (debug)
+                {displayNames[revealedHandPlayerId] ?? revealedHandPlayerId.slice(0, 8)}'s hand (debug)
               </Text>
               <Pressable onPress={() => setRevealedHandPlayerId(null)} hitSlop={8}>
                 <Ionicons name="close" size={18} color={Colors.textMuted} />
