@@ -31,6 +31,8 @@ import Colors from "@/constants/colors";
 import { Gradients } from "@/constants/theme";
 import { BOT_PERSONAS, type BotPersonaOption } from "@/constants/botPersonas";
 import { AccountMenu } from "@/components/AccountMenu";
+import { QuickPlayInviteBanner } from "@/components/QuickPlayInviteBanner";
+import { usePlayersSearching } from "@/lib/usePlayersSearching";
 
 const PERSONA_ICONS: Record<BotPersonaOption["icon"], keyof typeof MaterialCommunityIcons.glyphMap> = {
   fire: "fire",
@@ -69,11 +71,16 @@ export default function LobbyScreen() {
   });
   const myMatches = myMatchesData?.matches ?? [];
 
+  // Only poll for searching players while the Arena is on screen.
+  const [isFocused, setIsFocused] = useState(false);
   useFocusEffect(
     useCallback(() => {
       refetchMyMatches();
+      setIsFocused(true);
+      return () => setIsFocused(false);
     }, [refetchMyMatches]),
   );
+  const playersSearching = usePlayersSearching(isFocused);
 
   const { mutate: createMatch, isPending: isCreating, variables: createVars } = useCreateMatch({
     mutation: {
@@ -281,6 +288,12 @@ export default function LobbyScreen() {
           <Text style={styles.heroTitle}>Arena</Text>
           <Text style={styles.heroSubtitle}>Choose your path to glory</Text>
         </Animated.View>
+
+        <QuickPlayInviteBanner
+          count={playersSearching}
+          onJoin={handleQuickPlay}
+          testID="lobby-quick-play-invite"
+        />
 
         <Animated.View entering={FadeInDown.delay(180).duration(600)} style={quickStyle}>
           <Pressable

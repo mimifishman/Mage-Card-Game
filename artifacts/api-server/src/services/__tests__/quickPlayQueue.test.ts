@@ -43,7 +43,7 @@ describe("QuickPlayQueue", () => {
     expect(createMatch).toHaveBeenCalledWith("alice", "bob");
     expect(notify).toHaveBeenCalledWith("alice", { type: "quick_match_found", matchId: "match-1" });
     expect(notify).toHaveBeenCalledWith("bob", { type: "quick_match_found", matchId: "match-1" });
-    expect(await queue.status("alice")).toEqual({ status: "matched", matchId: "match-1" });
+    expect(await queue.status("alice")).toMatchObject({ status: "matched", matchId: "match-1" });
     expect(queue.size()).toBe(0);
   });
 
@@ -126,7 +126,7 @@ describe("QuickPlayQueue", () => {
     const { queue, createMatch } = setup();
     await queue.join("alice");
     expect(await queue.leave("alice")).toEqual({ status: "idle" });
-    expect(await queue.status("alice")).toEqual({ status: "idle" });
+    expect(await queue.status("alice")).toMatchObject({ status: "idle" });
     await queue.join("bob");
     expect(createMatch).not.toHaveBeenCalled();
   });
@@ -156,7 +156,7 @@ describe("QuickPlayQueue", () => {
     await queue.join("alice");
     await queue.join("bob");
     advance(MATCHED_MEMORY_MS);
-    expect(await queue.status("alice")).toEqual({ status: "idle" });
+    expect(await queue.status("alice")).toMatchObject({ status: "idle" });
   });
 
   it("never offers a finished match again", async () => {
@@ -165,11 +165,25 @@ describe("QuickPlayQueue", () => {
     await queue.join("bob");
     await queue.forgetMatch("match-1");
     // Status (e.g. sent when the searching socket opens) no longer reports it…
-    expect(await queue.status("alice")).toEqual({ status: "idle" });
+    expect(await queue.status("alice")).toMatchObject({ status: "idle" });
     expect(await queue.leave("bob")).toEqual({ status: "idle" });
     // …and an immediate new search really searches.
     advance(1_000);
     expect(await queue.join("alice")).toMatchObject({ status: "searching" });
+  });
+
+  it("counts other present searchers, never the caller or stale ones", async () => {
+    const { queue, watching, advance } = setup();
+    expect(await queue.status("viewer")).toEqual({ status: "idle", playersSearching: 0 });
+    watching.add("alice");
+    await queue.join("alice");
+    expect(await queue.status("viewer")).toEqual({ status: "idle", playersSearching: 1 });
+    // Alice doesn't count herself.
+    expect(await queue.status("alice")).toMatchObject({ status: "searching", playersSearching: 0 });
+    // Alice's socket closed and she stopped polling: no longer counted.
+    watching.delete("alice");
+    advance(STALE_ENTRY_MS + 1);
+    expect(await queue.status("viewer")).toEqual({ status: "idle", playersSearching: 0 });
   });
 
   it("puts the waiting player back when the match can't be created", async () => {

@@ -30,7 +30,8 @@ setQueueWatchListener({
     // quick_match_found, the join answer, or the status poll.
     void quickPlayQueue.status(userId).then((status) => {
       if (status.status !== "matched") {
-        sendToUserSockets(userId, { type: "queue_status", ...status });
+        const { playersSearching: _count, ...rest } = status;
+        sendToUserSockets(userId, { type: "queue_status", ...rest });
       }
     });
   },
