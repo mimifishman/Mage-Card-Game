@@ -188,7 +188,10 @@ export default function GameOverScreen() {
     displayNames[p.userId] = p.displayName;
   }
 
-  const didWin = winnerUserId === user?.id;
+  // An ended match (abandoned, or ended by account deletion) has no winner:
+  // show a neutral "Match Ended", not "Defeated", to everyone.
+  const noWinner = !winnerUserId;
+  const didWin = !noWinner && winnerUserId === user?.id;
   const winnerName = winnerUserId
     ? (displayNames[winnerUserId] ?? winnerUserId.slice(0, 8))
     : null;
@@ -196,6 +199,7 @@ export default function GameOverScreen() {
   // One musical sting as the screen lands — triumphant or somber. Respects
   // the persisted mute setting inside playGameSfx.
   useEffect(() => {
+    if (noWinner) return;
     playGameSfx(didWin ? "fanfare" : "defeat");
   }, []);
 
@@ -207,6 +211,8 @@ export default function GameOverScreen() {
         colors={
           didWin
             ? (["transparent", "rgba(200,155,60,0.10)", "transparent"] as const)
+            : noWinner
+            ? (["transparent", "rgba(124,108,240,0.08)", "transparent"] as const)
             : (["transparent", "rgba(200,16,46,0.10)", "transparent"] as const)
         }
         style={StyleSheet.absoluteFill}
@@ -216,21 +222,33 @@ export default function GameOverScreen() {
 
       <View style={[styles.content, { paddingTop: topInset + 40, paddingBottom: bottomInset + 24 }]}>
         <Animated.View entering={FadeInDown.duration(600)} style={styles.centerBlock}>
-          <View style={[styles.resultIcon, didWin ? styles.winIcon : styles.loseIcon]}>
+          <View
+            style={[
+              styles.resultIcon,
+              didWin ? styles.winIcon : noWinner ? styles.endedIcon : styles.loseIcon,
+            ]}
+          >
             <Ionicons
-              name={didWin ? "trophy" : "skull"}
+              name={didWin ? "trophy" : noWinner ? "flag" : "skull"}
               size={56}
-              color={didWin ? Colors.brand : Colors.accentRed}
+              color={didWin ? Colors.brand : noWinner ? Colors.textSecondary : Colors.accentRed}
             />
           </View>
 
-          <Text style={[styles.resultTitle, didWin ? styles.winTitle : styles.loseTitle]}>
-            {didWin ? "Victory!" : "Defeated"}
+          <Text
+            style={[
+              styles.resultTitle,
+              didWin ? styles.winTitle : noWinner ? styles.endedTitle : styles.loseTitle,
+            ]}
+          >
+            {didWin ? "Victory!" : noWinner ? "Match Ended" : "Defeated"}
           </Text>
 
           <Text style={styles.resultSub}>
             {didWin
               ? "You conquered all challengers."
+              : noWinner
+              ? "The match ended with no winner."
               : winnerName
               ? `${winnerName} wins the match!`
               : "The match is over."}
@@ -434,6 +452,10 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(200,155,60,0.12)",
     borderColor: Colors.brand,
   },
+  endedIcon: {
+    backgroundColor: "rgba(139,139,184,0.12)",
+    borderColor: Colors.borderLight,
+  },
   loseIcon: {
     backgroundColor: "rgba(192,57,43,0.12)",
     borderColor: Colors.accentRed,
@@ -445,6 +467,9 @@ const styles = StyleSheet.create({
   },
   winTitle: {
     color: Colors.brand,
+  },
+  endedTitle: {
+    color: Colors.textPrimary,
   },
   loseTitle: {
     color: Colors.accentRed,
