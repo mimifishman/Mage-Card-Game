@@ -109,6 +109,69 @@ export const LogoutMobileSessionResponse = zod.object({
 });
 
 /**
+ * Polling this keeps a searching player in the queue when their WebSocket (`/ws?queue=quick`) is down. The socket pushes `quick_match_found` and `queue_status` messages.
+ * @summary Get the caller's Quick Play status
+ */
+export const GetQuickPlayStatusHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const GetQuickPlayStatusResponse = zod
+  .object({
+    status: zod.enum(["idle", "searching", "matched"]),
+    queuedAt: zod.date().optional(),
+    matchId: zod.string().optional(),
+  })
+  .describe(
+    "The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.",
+  );
+
+/**
+ * Pairs the caller with the player who has waited longest, creating and starting the match (status matched), or queues them (status searching).
+ * @summary Search for a 1v1 opponent
+ */
+export const JoinQuickPlayHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const JoinQuickPlayResponse = zod
+  .object({
+    status: zod.enum(["idle", "searching", "matched"]),
+    queuedAt: zod.date().optional(),
+    matchId: zod.string().optional(),
+  })
+  .describe(
+    "The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.",
+  );
+
+/**
+ * Leaves the queue (status idle). If an opponent was found at the same moment, returns status matched with the match id instead.
+ * @summary Stop searching
+ */
+export const LeaveQuickPlayHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const LeaveQuickPlayResponse = zod
+  .object({
+    status: zod.enum(["idle", "searching", "matched"]),
+    queuedAt: zod.date().optional(),
+    matchId: zod.string().optional(),
+  })
+  .describe(
+    "The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.",
+  );
+
+/**
  * Returns all matches (waiting or in_progress) where the authenticated user is a participant.
  * @summary List the current user's open matches
  */
@@ -125,6 +188,12 @@ export const GetMyMatchesResponse = zod.object({
       matchId: zod.string(),
       inviteCode: zod.string(),
       status: zod.enum(["waiting", "in_progress"]),
+      visibility: zod
+        .enum(["private", "quick", "open"])
+        .optional()
+        .describe(
+          "How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).",
+        ),
       playerCount: zod.number(),
       playerNames: zod.array(zod.string()),
     }),
@@ -208,6 +277,12 @@ export const GetMatchResponse = zod.object({
       .nullish()
       .describe(
         "The bot style chosen for this vs-AI match, or null when unset (multiplayer matches, or legacy hash-based persona selection).",
+      ),
+    visibility: zod
+      .enum(["private", "quick", "open"])
+      .optional()
+      .describe(
+        "How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).",
       ),
     botPersonaResolved: zod
       .enum(["aggressor", "controller", "economist"])
@@ -684,7 +759,8 @@ export const RematchMatchResponse = zod.object({
 });
 
 /**
- * @summary Abandon a match (ends a waiting or in-progress match for all players, no winner)
+ * Every match type ends with no winner. If the match had started, the player who ended it is recorded as "forfeit" and the others as "no_result".
+ * @summary Abandon a match (ends a waiting or in-progress match for all players)
  */
 export const AbandonMatchParams = zod.object({
   matchId: zod.coerce.string(),
@@ -699,6 +775,10 @@ export const AbandonMatchHeader = zod.object({
 
 export const AbandonMatchResponse = zod.object({
   ok: zod.boolean(),
+  winnerUserId: zod
+    .string()
+    .nullish()
+    .describe("Always null (an abandoned match has no winner)."),
 });
 
 /**

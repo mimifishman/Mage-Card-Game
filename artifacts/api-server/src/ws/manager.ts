@@ -14,6 +14,24 @@ export interface WsClient {
   ws: WebSocket;
   userId: string;
   matchId: string | null;
+  /** True for the Quick Play searching screen's socket (`/ws?queue=quick`). */
+  watchesQueue: boolean;
+}
+
+/**
+ * Quick Play presence hooks. The matchmaking queue registers these so a player
+ * leaves the queue as soon as their searching socket closes (app closed or
+ * backgrounded). Kept as a hook to avoid an import cycle with the queue.
+ */
+export interface QueueWatchListener {
+  opened(userId: string): void;
+  /** The user's last queue-watching socket closed. */
+  closed(userId: string): void;
+}
+let queueWatchListener: QueueWatchListener | null = null;
+
+export function setQueueWatchListener(listener: QueueWatchListener | null): void {
+  queueWatchListener = listener;
 }
 
 const clients = new Map<WebSocket, WsClient>();
@@ -74,7 +92,13 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
     return;
   }
 
-  const client: WsClient = { ws, userId: session.internalUserId, matchId: null };
+  const urlParams = new URLSearchParams(req.url?.split("?")[1] ?? "");
+  const client: WsClient = {
+    ws,
+    userId: session.internalUserId,
+    matchId: null,
+    watchesQueue: urlParams.get("queue") === "quick",
+  };
   clients.set(ws, client);
 
   ws.on("message", (raw) => {
@@ -88,11 +112,19 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
       leaveRoom(ws, client.matchId);
     }
     clients.delete(ws);
+    if (client.watchesQueue && !hasQueueWatcher(client.userId)) {
+      queueWatchListener?.closed(client.userId);
+    }
   });
 
   ws.send(JSON.stringify({ type: "connected", userId: session.internalUserId }));
 
-  const urlParams = new URLSearchParams(req.url?.split("?")[1] ?? "");
+  if (client.watchesQueue) {
+    // The searching screen's socket: no match room, just queue events.
+    queueWatchListener?.opened(client.userId);
+    return;
+  }
+
   const matchId = urlParams.get("matchId");
   if (matchId) {
     await authorizedJoinAndReconnect(ws, client, matchId);
@@ -295,4 +327,28 @@ export function getConnectedUserIds(matchId: string): string[] {
     if (client && ws.readyState === WebSocket.OPEN) ids.push(client.userId);
   }
   return ids;
+}
+
+/** True while the user has an open socket watching the Quick Play queue. */
+export function hasQueueWatcher(userId: string): boolean {
+  for (const client of clients.values()) {
+    if (client.userId === userId && client.watchesQueue && client.ws.readyState === WebSocket.OPEN) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Sends to every open socket of a user, whatever match room it is in (or none). */
+export function sendToUserSockets(userId: string, payload: unknown): void {
+  const data = JSON.stringify(payload);
+  for (const client of clients.values()) {
+    if (client.userId === userId && client.ws.readyState === WebSocket.OPEN) {
+      try {
+        client.ws.send(data);
+      } catch {
+        // The close handler cleans up a dying socket.
+      }
+    }
+  }
 }

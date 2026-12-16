@@ -9,6 +9,9 @@ import {
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { isBotProviderId } from "./botRepository";
 import { withMatchLock } from "../lib/matchLock";
+import { emitMatchFinished } from "../lib/matchEvents";
+import { writeMatchResults } from "./matchRepository";
+import { planMatchResults } from "../services/matchResults";
 import {
   DELETED_PLAYER_NAME,
   DELETED_PROVIDER_PREFIX,
@@ -67,10 +70,11 @@ export async function deleteUserAccountData(userId: string): Promise<EndedMatch[
   const before = await loadMemberships(db, userId);
   const lockIds = before.filter((m) => m.status !== "finished").map((m) => m.id).sort();
 
-  return withMatchLocks(lockIds, () =>
+  const ended = await withMatchLocks(lockIds, () =>
     db.transaction(async (tx) => {
       // Re-read inside the lock so the plan reflects the latest statuses.
-      const plan = planAccountDeletion(userId, await loadMemberships(tx, userId));
+      const memberships = await loadMemberships(tx, userId);
+      const plan = planAccountDeletion(userId, memberships);
 
       const deleteIds = plan.deleteMatchIds;
       if (deleteIds.length > 0) {
@@ -85,6 +89,17 @@ export async function deleteUserAccountData(userId: string): Promise<EndedMatch[
           .update(matchesTable)
           .set({ status: "finished", finishedAt: new Date(), winnerUserId: ended.winnerUserId })
           .where(and(eq(matchesTable.id, ended.matchId), ne(matchesTable.status, "finished")));
+
+        // A started match the user leaves counts as their forfeit (and, in a
+        // 1v1, the opponent's win), like abandoning it.
+        const match = memberships.find((m) => m.id === ended.matchId);
+        if (match?.status === "in_progress") {
+          await writeMatchResults(
+            tx,
+            ended.matchId,
+            planMatchResults(match.players.map((p) => p.userId), ended.winnerUserId, userId),
+          );
+        }
       }
 
       if (!plan.keepUserRow) {
@@ -109,4 +124,6 @@ export async function deleteUserAccountData(userId: string): Promise<EndedMatch[
       return plan.endMatches;
     }),
   );
+  for (const match of ended) emitMatchFinished(match.matchId);
+  return ended;
 }

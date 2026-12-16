@@ -54,12 +54,43 @@ export const MyMatchItemStatus = {
   in_progress: "in_progress",
 } as const;
 
+/**
+ * How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).
+ */
+export type MatchVisibility =
+  (typeof MatchVisibility)[keyof typeof MatchVisibility];
+
+export const MatchVisibility = {
+  private: "private",
+  quick: "quick",
+  open: "open",
+} as const;
+
 export interface MyMatchItem {
   matchId: string;
   inviteCode: string;
   status: MyMatchItemStatus;
+  visibility?: MatchVisibility;
   playerCount: number;
   playerNames: string[];
+}
+
+export type QuickPlayStatusStatus =
+  (typeof QuickPlayStatusStatus)[keyof typeof QuickPlayStatusStatus];
+
+export const QuickPlayStatusStatus = {
+  idle: "idle",
+  searching: "searching",
+  matched: "matched",
+} as const;
+
+/**
+ * The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.
+ */
+export interface QuickPlayStatus {
+  status: QuickPlayStatusStatus;
+  queuedAt?: string;
+  matchId?: string;
 }
 
 export interface MyMatchesResponse {
@@ -167,6 +198,7 @@ export interface MatchDetails {
   winnerUserId?: string | null;
   /** The bot style chosen for this vs-AI match, or null when unset (multiplayer matches, or legacy hash-based persona selection). */
   botPersona?: MatchDetailsBotPersona;
+  visibility?: MatchVisibility;
   /** The concrete persona actually playing this match. Equal to botPersona for direct choices; for botPersona="random" this is the per-match resolved persona (re-rolled on each rematch). */
   botPersonaResolved?: MatchDetailsBotPersonaResolved;
   startedAt?: string | null;
@@ -516,4 +548,6 @@ export type RematchMatch200 = {
 
 export type AbandonMatch200 = {
   ok: true;
+  /** Always null (an abandoned match has no winner). */
+  winnerUserId?: string | null;
 };

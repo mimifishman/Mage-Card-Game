@@ -34,6 +34,7 @@ import type {
   MobileTokenExchangeRequest,
   MobileTokenExchangeSuccess,
   MyMatchesResponse,
+  QuickPlayStatus,
   RematchMatch200,
   StartMatchResponse,
 } from "./api.schemas";
@@ -729,6 +730,246 @@ export const useLogoutMobileSession = <
 };
 
 /**
+ * Polling this keeps a searching player in the queue when their WebSocket (`/ws?queue=quick`) is down. The socket pushes `quick_match_found` and `queue_status` messages.
+ * @summary Get the caller's Quick Play status
+ */
+export const getGetQuickPlayStatusUrl = () => {
+  return `/api/matchmaking/quick`;
+};
+
+export const getQuickPlayStatus = async (
+  options?: RequestInit,
+): Promise<QuickPlayStatus> => {
+  return customFetch<QuickPlayStatus>(getGetQuickPlayStatusUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetQuickPlayStatusQueryKey = () => {
+  return [`/api/matchmaking/quick`] as const;
+};
+
+export const getGetQuickPlayStatusQueryOptions = <
+  TData = Awaited<ReturnType<typeof getQuickPlayStatus>>,
+  TError = ErrorType<ErrorEnvelope>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getQuickPlayStatus>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetQuickPlayStatusQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getQuickPlayStatus>>
+  > = ({ signal }) => getQuickPlayStatus({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getQuickPlayStatus>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetQuickPlayStatusQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getQuickPlayStatus>>
+>;
+export type GetQuickPlayStatusQueryError = ErrorType<ErrorEnvelope>;
+
+/**
+ * @summary Get the caller's Quick Play status
+ */
+
+export function useGetQuickPlayStatus<
+  TData = Awaited<ReturnType<typeof getQuickPlayStatus>>,
+  TError = ErrorType<ErrorEnvelope>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getQuickPlayStatus>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetQuickPlayStatusQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Pairs the caller with the player who has waited longest, creating and starting the match (status matched), or queues them (status searching).
+ * @summary Search for a 1v1 opponent
+ */
+export const getJoinQuickPlayUrl = () => {
+  return `/api/matchmaking/quick/join`;
+};
+
+export const joinQuickPlay = async (
+  options?: RequestInit,
+): Promise<QuickPlayStatus> => {
+  return customFetch<QuickPlayStatus>(getJoinQuickPlayUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getJoinQuickPlayMutationOptions = <
+  TError = ErrorType<ErrorEnvelope>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof joinQuickPlay>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof joinQuickPlay>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["joinQuickPlay"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof joinQuickPlay>>,
+    void
+  > = () => {
+    return joinQuickPlay(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type JoinQuickPlayMutationResult = NonNullable<
+  Awaited<ReturnType<typeof joinQuickPlay>>
+>;
+
+export type JoinQuickPlayMutationError = ErrorType<ErrorEnvelope>;
+
+/**
+ * @summary Search for a 1v1 opponent
+ */
+export const useJoinQuickPlay = <
+  TError = ErrorType<ErrorEnvelope>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof joinQuickPlay>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof joinQuickPlay>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getJoinQuickPlayMutationOptions(options));
+};
+
+/**
+ * Leaves the queue (status idle). If an opponent was found at the same moment, returns status matched with the match id instead.
+ * @summary Stop searching
+ */
+export const getLeaveQuickPlayUrl = () => {
+  return `/api/matchmaking/quick/leave`;
+};
+
+export const leaveQuickPlay = async (
+  options?: RequestInit,
+): Promise<QuickPlayStatus> => {
+  return customFetch<QuickPlayStatus>(getLeaveQuickPlayUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getLeaveQuickPlayMutationOptions = <
+  TError = ErrorType<ErrorEnvelope>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof leaveQuickPlay>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof leaveQuickPlay>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["leaveQuickPlay"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof leaveQuickPlay>>,
+    void
+  > = () => {
+    return leaveQuickPlay(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type LeaveQuickPlayMutationResult = NonNullable<
+  Awaited<ReturnType<typeof leaveQuickPlay>>
+>;
+
+export type LeaveQuickPlayMutationError = ErrorType<ErrorEnvelope>;
+
+/**
+ * @summary Stop searching
+ */
+export const useLeaveQuickPlay = <
+  TError = ErrorType<ErrorEnvelope>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof leaveQuickPlay>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof leaveQuickPlay>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getLeaveQuickPlayMutationOptions(options));
+};
+
+/**
  * Returns all matches (waiting or in_progress) where the authenticated user is a participant.
  * @summary List the current user's open matches
  */
@@ -1318,7 +1559,8 @@ export const useRematchMatch = <
 };
 
 /**
- * @summary Abandon a match (ends a waiting or in-progress match for all players, no winner)
+ * Every match type ends with no winner. If the match had started, the player who ended it is recorded as "forfeit" and the others as "no_result".
+ * @summary Abandon a match (ends a waiting or in-progress match for all players)
  */
 export const getAbandonMatchUrl = (matchId: string) => {
   return `/api/matches/${matchId}/abandon`;
@@ -1379,7 +1621,7 @@ export type AbandonMatchMutationResult = NonNullable<
 export type AbandonMatchMutationError = ErrorType<ErrorEnvelope>;
 
 /**
- * @summary Abandon a match (ends a waiting or in-progress match for all players, no winner)
+ * @summary Abandon a match (ends a waiting or in-progress match for all players)
  */
 export const useAbandonMatch = <
   TError = ErrorType<ErrorEnvelope>,

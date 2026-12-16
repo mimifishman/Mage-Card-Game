@@ -9,6 +9,11 @@ import {
 import { eq, and, or, inArray, sql } from "drizzle-orm";
 import type { GameState as EngineGameState } from "../game/types";
 import type { GameAction } from "../game/actions";
+import type { MatchResult } from "@workspace/db/schema";
+import { planMatchResults } from "../services/matchResults";
+import { emitMatchFinished } from "../lib/matchEvents";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 function generateInviteCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -119,6 +124,27 @@ export async function createVsAiMatch(
   return match;
 }
 
+/**
+ * Creates a Quick Play 1v1 between two queued players. The player who waited
+ * longer is recorded as the host; who goes first is still drawn by the engine.
+ * The caller starts the match immediately.
+ */
+export async function createQuickMatch(firstUserId: string, secondUserId: string) {
+  return db.transaction(async (tx) => {
+    const [match] = await tx
+      .insert(matchesTable)
+      .values({ createdBy: firstUserId, inviteCode: generateInviteCode(), visibility: "quick" })
+      .returning();
+    if (!match) throw new Error("Failed to create quick match");
+
+    await tx.insert(matchPlayersTable).values([
+      { matchId: match.id, userId: firstUserId, turnOrder: 0 },
+      { matchId: match.id, userId: secondUserId, turnOrder: 1 },
+    ]);
+    return match;
+  });
+}
+
 export async function isMatchHost(matchId: string, userId: string): Promise<boolean> {
   const [match] = await db
     .select()
@@ -227,11 +253,59 @@ export async function saveEngineState(matchId: string, engineState: EngineGameSt
   ]);
 }
 
-export async function finishMatch(matchId: string, winnerUserId: string | null): Promise<void> {
-  await db
-    .update(matchesTable)
-    .set({ status: "finished", finishedAt: new Date(), winnerUserId })
-    .where(eq(matchesTable.id, matchId));
+/**
+ * Marks a match finished and, if it had started, records each player's result
+ * (see services/matchResults.ts). Idempotent: a match that is already finished
+ * is left alone, so two racing finish paths can't record results twice.
+ * Returns true when this call is the one that finished the match.
+ */
+export async function finishMatch(
+  matchId: string,
+  winnerUserId: string | null,
+  opts: { forfeitUserId?: string | null } = {},
+): Promise<boolean> {
+  const finished = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ status: matchesTable.status })
+      .from(matchesTable)
+      .where(eq(matchesTable.id, matchId))
+      .for("update");
+    if (!current || current.status === "finished") return false;
+
+    await tx
+      .update(matchesTable)
+      .set({ status: "finished", finishedAt: new Date(), winnerUserId })
+      .where(eq(matchesTable.id, matchId));
+
+    if (current.status === "in_progress") {
+      const players = await tx
+        .select({ userId: matchPlayersTable.userId })
+        .from(matchPlayersTable)
+        .where(eq(matchPlayersTable.matchId, matchId));
+      await writeMatchResults(
+        tx,
+        matchId,
+        planMatchResults(players.map((p) => p.userId), winnerUserId, opts.forfeitUserId),
+      );
+    }
+    return true;
+  });
+  if (finished) emitMatchFinished(matchId);
+  return finished;
+}
+
+/** Writes match_players.result for each listed player of one match. */
+export async function writeMatchResults(
+  tx: Tx,
+  matchId: string,
+  results: Record<string, MatchResult>,
+): Promise<void> {
+  for (const [userId, result] of Object.entries(results)) {
+    await tx
+      .update(matchPlayersTable)
+      .set({ result })
+      .where(and(eq(matchPlayersTable.matchId, matchId), eq(matchPlayersTable.userId, userId)));
+  }
 }
 
 export async function createRematch(matchId: string): Promise<string> {
@@ -244,7 +318,7 @@ export async function createRematch(matchId: string): Promise<string> {
   if (players.length === 0) throw new Error("No players found for match");
 
   const [oldMatch] = await db
-    .select({ botPersona: matchesTable.botPersona })
+    .select({ botPersona: matchesTable.botPersona, visibility: matchesTable.visibility })
     .from(matchesTable)
     .where(eq(matchesTable.id, matchId));
 
@@ -254,7 +328,13 @@ export async function createRematch(matchId: string): Promise<string> {
   const [newMatch] = await db
     .insert(matchesTable)
     // Rematches keep the same bot persona the player originally chose.
-    .values({ createdBy: hostUserId, inviteCode, botPersona: oldMatch?.botPersona ?? null })
+    // A rematch of a Quick Play match stays a "quick" match for stats.
+    .values({
+      createdBy: hostUserId,
+      inviteCode,
+      botPersona: oldMatch?.botPersona ?? null,
+      visibility: oldMatch?.visibility ?? "private",
+    })
     .returning();
   if (!newMatch) throw new Error("Failed to create rematch");
 
@@ -286,12 +366,20 @@ export async function getActiveMatchForUser(userId: string): Promise<string | nu
 
 export async function getOpenMatchesForUser(
   userId: string,
-): Promise<{ matchId: string; inviteCode: string; status: string; playerCount: number; playerNames: string[] }[]> {
+): Promise<{
+  matchId: string;
+  inviteCode: string;
+  status: string;
+  visibility: string;
+  playerCount: number;
+  playerNames: string[];
+}[]> {
   const rows = await db
     .select({
       matchId: matchesTable.id,
       inviteCode: matchesTable.inviteCode,
       status: matchesTable.status,
+      visibility: matchesTable.visibility,
     })
     .from(matchPlayersTable)
     .innerJoin(matchesTable, eq(matchPlayersTable.matchId, matchesTable.id))
@@ -325,6 +413,7 @@ export async function getOpenMatchesForUser(
     matchId: r.matchId,
     inviteCode: r.inviteCode,
     status: r.status,
+    visibility: r.visibility,
     playerCount: playersByMatch.get(r.matchId)?.length ?? 1,
     playerNames: playersByMatch.get(r.matchId) ?? [],
   }));

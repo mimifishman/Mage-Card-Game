@@ -22,6 +22,7 @@ import { initializeAndStartMatch, applyResultAndBroadcast } from "../services/ma
 import { kickBotRunner, markHumanActivity } from "../bot/runner";
 import { SELECTABLE_PERSONA_KEYS, RANDOM_PERSONA_KEY, personaForMatch } from "../game/bot";
 import { withMatchLock } from "../lib/matchLock";
+import { quickPlayQueue } from "../services/quickPlay";
 
 type MatchPlayersData = NonNullable<Awaited<ReturnType<typeof getMatchWithPlayers>>>;
 
@@ -64,6 +65,10 @@ router.post("/", async (req: Request, res: Response) => {
       }
       botPersona = rawPersona;
     }
+
+    // Choosing the AI (e.g. "Play the AI instead" after a long Quick Play
+    // search) ends any search, so the player can't be matched mid-game.
+    await quickPlayQueue.leave(userId);
 
     const botUserId = await ensureBotUser();
     const match = await createVsAiMatch(userId, botUserId, botPersona);
@@ -144,6 +149,7 @@ router.get("/:id", async (req: Request, res: Response) => {
         currentTurnPlayerId: data.match.currentTurnPlayerId,
         winnerUserId: data.match.winnerUserId,
         botPersona: data.match.botPersona,
+        visibility: data.match.visibility,
         // "random" resolves per match id, so rematches roll a fresh persona;
         // expose the resolved key so the client can show which mage is playing.
         botPersonaResolved:
@@ -355,14 +361,24 @@ router.post("/:id/abandon", async (req: Request, res: Response) => {
       return;
     }
 
-    await finishMatch(id, null);
+    // Every match type ends with no winner when a player leaves. The leaver's
+    // record shows a forfeit if the match had started; others get no result.
+    const winnerUserId: string | null = null;
+
+    const finished = await withMatchLock(id, () =>
+      finishMatch(id, winnerUserId, { forfeitUserId: userId }),
+    );
+    if (!finished) {
+      res.status(409).json({ error: "Match is already finished" });
+      return;
+    }
 
     const playerIds = data.players.map((p) => p.userId);
     for (const pid of playerIds) {
-      sendToUser(id, pid, { type: "game_over", winnerUserId: null, state: null });
+      sendToUser(id, pid, { type: "game_over", winnerUserId, state: null });
     }
 
-    res.json({ ok: true });
+    res.json({ ok: true, winnerUserId });
   } catch (err) {
     req.log.error({ err }, "Failed to abandon match");
     res.status(500).json({ error: "Failed to abandon match" });
