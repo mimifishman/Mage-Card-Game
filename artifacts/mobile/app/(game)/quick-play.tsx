@@ -7,12 +7,12 @@ import {
   ActivityIndicator,
   AppState,
   Platform,
+  ScrollView,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import Animated, {
-  FadeIn,
   FadeInDown,
   useAnimatedStyle,
   useSharedValue,
@@ -33,6 +33,14 @@ import {
 import type { QuickPlayStatus } from "@workspace/api-client-react";
 import Colors from "@/constants/colors";
 import { Gradients } from "@/constants/theme";
+import { BOT_PERSONAS, type BotPersonaOption } from "@/constants/botPersonas";
+
+const PERSONA_ICONS: Record<BotPersonaOption["icon"], keyof typeof MaterialCommunityIcons.glyphMap> = {
+  fire: "fire",
+  snowflake: "snowflake",
+  gold: "gold",
+  dice: "dice-multiple",
+};
 
 /** After this long with no opponent, offer a game against the AI (search keeps going). */
 const OFFER_AI_AFTER_S = 30;
@@ -66,6 +74,7 @@ export default function QuickPlayScreen() {
   const [elapsed, setElapsed] = useState(0);
   const [appActive, setAppActive] = useState(AppState.currentState !== "background");
   const [busy, setBusy] = useState<"cancel" | "ai" | null>(null);
+  const [pendingPersona, setPendingPersona] = useState<BotPersonaOption["key"] | null>(null);
 
   const searchStartRef = useRef(Date.now());
   /** Set once we leave this screen on purpose (match found, cancel, AI), so nothing re-joins. */
@@ -268,10 +277,11 @@ export default function QuickPlayScreen() {
     router.back();
   };
 
-  const handlePlayAi = async () => {
+  const handlePlayAi = async (persona: BotPersonaOption) => {
     if (busy) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setBusy("ai");
+    setPendingPersona(persona.key);
     doneRef.current = true;
     try {
       const status = await leaveQuickPlay();
@@ -280,11 +290,12 @@ export default function QuickPlayScreen() {
         goToMatch(status.matchId);
         return;
       }
-      const created = await createMatch({ vsAi: true, botPersona: "random" });
+      const created = await createMatch({ vsAi: true, botPersona: persona.key });
       router.replace({ pathname: "/(game)/match", params: { matchId: created.match.id } });
     } catch (err) {
       // We already left the queue; show the error and let them search again.
       setBusy(null);
+      setPendingPersona(null);
       doneRef.current = false;
       setError(errorMessage(err, "Couldn't start a game against the AI. Please try again."));
       setPhase("error");
@@ -305,14 +316,29 @@ export default function QuickPlayScreen() {
         <View style={styles.headerSide} />
       </View>
 
-      <View style={styles.body}>
-        <Animated.View entering={FadeInDown.delay(100).duration(600)} style={styles.radarWrap}>
-          {phase === "searching" && <Animated.View style={[styles.radarRing, pulseStyle]} />}
-          <View style={styles.radarCore}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.body, showAiOffer && styles.bodyWithOffer]}
+        showsVerticalScrollIndicator={false}
+      >
+        <Animated.View
+          entering={FadeInDown.delay(100).duration(600)}
+          style={[styles.radarWrap, showAiOffer && styles.radarWrapCompact]}
+        >
+          {phase === "searching" && (
+            <Animated.View
+              style={[styles.radarRing, showAiOffer && styles.radarRingCompact, pulseStyle]}
+            />
+          )}
+          <View style={[styles.radarCore, showAiOffer && styles.radarCoreCompact]}>
             {phase === "error" ? (
               <Ionicons name="cloud-offline-outline" size={44} color={Colors.accentRedSoft} />
             ) : (
-              <MaterialCommunityIcons name="sword-cross" size={44} color={Colors.brand} />
+              <MaterialCommunityIcons
+                name="sword-cross"
+                size={showAiOffer ? 30 : 44}
+                color={Colors.brand}
+              />
             )}
           </View>
         </Animated.View>
@@ -340,27 +366,55 @@ export default function QuickPlayScreen() {
         </Animated.View>
 
         {showAiOffer && (
-          <Animated.View entering={FadeIn.duration(500)} style={styles.aiOffer}>
-            <Text style={styles.aiOfferText}>No one's free right now.</Text>
-            <Pressable
-              onPress={handlePlayAi}
-              disabled={!!busy}
-              style={({ pressed }) => [styles.aiBtn, pressed && { opacity: 0.85 }]}
-              testID="quick-play-ai-button"
-            >
-              {busy === "ai" ? (
-                <ActivityIndicator color="#9B59B6" size="small" />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="robot" size={20} color="#9B59B6" />
-                  <Text style={styles.aiBtnText}>Play the AI instead</Text>
-                </>
-              )}
-            </Pressable>
-            <Text style={styles.aiOfferHint}>Your search stops and you play the AI Mage.</Text>
+          <Animated.View entering={FadeInDown.duration(500)} style={styles.aiOffer}>
+            <View style={styles.aiOfferHeader}>
+              <MaterialCommunityIcons name="robot" size={16} color={Colors.textMuted} />
+              <Text style={styles.aiOfferTitle}>Play an AI mage while you wait</Text>
+            </View>
+            <Text style={styles.aiOfferHint}>
+              No one's free yet. We keep searching until you pick one.
+            </Text>
+            {BOT_PERSONAS.map((persona) => {
+              const isPending = busy === "ai" && pendingPersona === persona.key;
+              return (
+                <Pressable
+                  key={persona.key}
+                  onPress={() => void handlePlayAi(persona)}
+                  disabled={!!busy}
+                  style={({ pressed }) => [
+                    styles.personaCard,
+                    { borderColor: `${persona.accent}55` },
+                    pressed && { opacity: 0.85 },
+                    !!busy && !isPending && { opacity: 0.5 },
+                  ]}
+                  testID={`quick-play-ai-${persona.key}`}
+                >
+                  <View style={[styles.personaIconBg, { backgroundColor: persona.accentBg }]}>
+                    {isPending ? (
+                      <ActivityIndicator color={persona.accent} size="small" />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name={PERSONA_ICONS[persona.icon]}
+                        size={22}
+                        color={persona.accent}
+                      />
+                    )}
+                  </View>
+                  <View style={styles.personaTextCol}>
+                    <Text style={[styles.personaName, { color: persona.accent }]}>
+                      {persona.mageName}
+                    </Text>
+                    <Text style={styles.personaDesc} numberOfLines={2}>
+                      {persona.description}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+                </Pressable>
+              );
+            })}
           </Animated.View>
         )}
-      </View>
+      </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: bottomInset + 16 }]}>
         {phase === "error" && (
@@ -411,18 +465,40 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     letterSpacing: 2,
   },
-  body: {
+  scroll: {
     flex: 1,
+  },
+  body: {
+    flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
+    paddingVertical: 16,
     gap: 28,
+  },
+  bodyWithOffer: {
+    justifyContent: "flex-start",
+    gap: 16,
   },
   radarWrap: {
     width: 160,
     height: 160,
     alignItems: "center",
     justifyContent: "center",
+  },
+  radarWrapCompact: {
+    width: 96,
+    height: 96,
+  },
+  radarRingCompact: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+  },
+  radarCoreCompact: {
+    width: 70,
+    height: 70,
+    borderRadius: 35,
   },
   radarRing: {
     position: "absolute",
@@ -467,37 +543,57 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   aiOffer: {
-    alignItems: "center",
-    gap: 10,
     alignSelf: "stretch",
+    gap: 8,
   },
-  aiOfferText: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    color: Colors.textMuted,
-  },
-  aiBtn: {
+  aiOfferHeader: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    alignSelf: "stretch",
-    paddingVertical: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "rgba(155,89,182,0.5)",
-    backgroundColor: "rgba(155,89,182,0.12)",
+    gap: 6,
   },
-  aiBtnText: {
-    fontSize: 16,
+  aiOfferTitle: {
+    fontSize: 13,
     fontFamily: "Inter_600SemiBold",
-    color: "#C39BD3",
+    color: Colors.textMuted,
+    textTransform: "uppercase",
+    letterSpacing: 1.1,
   },
   aiOfferHint: {
     fontSize: 12,
     fontFamily: "Inter_400Regular",
     color: Colors.textMuted,
-    textAlign: "center",
+    marginBottom: 4,
+  },
+  personaCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: Colors.bgCard,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  personaIconBg: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  personaTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  personaName: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  personaDesc: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: Colors.textSecondary,
+    lineHeight: 16,
   },
   footer: {
     paddingHorizontal: 24,
