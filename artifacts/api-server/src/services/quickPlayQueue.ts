@@ -152,6 +152,18 @@ export class QuickPlayQueue {
     });
   }
 
+  /**
+   * Forgets a found match once it has finished, so a player who searches
+   * again right after a game is never sent back to that old game.
+   */
+  forgetMatch(matchId: string): Promise<void> {
+    return this.locked(() => {
+      for (const [userId, m] of this.matched) {
+        if (m.matchId === matchId) this.matched.delete(userId);
+      }
+    });
+  }
+
   /** Number of players waiting (for logs and tests). */
   size(): number {
     return this.queue.length;

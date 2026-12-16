@@ -9,6 +9,7 @@ import {
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { isBotProviderId } from "./botRepository";
 import { withMatchLock } from "../lib/matchLock";
+import { emitMatchFinished } from "../lib/matchEvents";
 import { writeMatchResults } from "./matchRepository";
 import { planMatchResults } from "../services/matchResults";
 import {
@@ -69,7 +70,7 @@ export async function deleteUserAccountData(userId: string): Promise<EndedMatch[
   const before = await loadMemberships(db, userId);
   const lockIds = before.filter((m) => m.status !== "finished").map((m) => m.id).sort();
 
-  return withMatchLocks(lockIds, () =>
+  const ended = await withMatchLocks(lockIds, () =>
     db.transaction(async (tx) => {
       // Re-read inside the lock so the plan reflects the latest statuses.
       const memberships = await loadMemberships(tx, userId);
@@ -123,4 +124,6 @@ export async function deleteUserAccountData(userId: string): Promise<EndedMatch[
       return plan.endMatches;
     }),
   );
+  for (const match of ended) emitMatchFinished(match.matchId);
+  return ended;
 }

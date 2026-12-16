@@ -11,6 +11,7 @@ import type { GameState as EngineGameState } from "../game/types";
 import type { GameAction } from "../game/actions";
 import type { MatchResult } from "@workspace/db/schema";
 import { planMatchResults } from "../services/matchResults";
+import { emitMatchFinished } from "../lib/matchEvents";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -263,7 +264,7 @@ export async function finishMatch(
   winnerUserId: string | null,
   opts: { forfeitUserId?: string | null } = {},
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
+  const finished = await db.transaction(async (tx) => {
     const [current] = await tx
       .select({ status: matchesTable.status })
       .from(matchesTable)
@@ -289,6 +290,8 @@ export async function finishMatch(
     }
     return true;
   });
+  if (finished) emitMatchFinished(matchId);
+  return finished;
 }
 
 /** Writes match_players.result for each listed player of one match. */

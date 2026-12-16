@@ -159,6 +159,19 @@ describe("QuickPlayQueue", () => {
     expect(await queue.status("alice")).toEqual({ status: "idle" });
   });
 
+  it("never offers a finished match again", async () => {
+    const { queue, advance } = setup();
+    await queue.join("alice");
+    await queue.join("bob");
+    await queue.forgetMatch("match-1");
+    // Status (e.g. sent when the searching socket opens) no longer reports it…
+    expect(await queue.status("alice")).toEqual({ status: "idle" });
+    expect(await queue.leave("bob")).toEqual({ status: "idle" });
+    // …and an immediate new search really searches.
+    advance(1_000);
+    expect(await queue.join("alice")).toMatchObject({ status: "searching" });
+  });
+
   it("puts the waiting player back when the match can't be created", async () => {
     const createMatch = vi
       .fn<(a: string, b: string) => Promise<string>>()

@@ -28,6 +28,7 @@ import {
   leaveQuickPlay,
   getQuickPlayStatus,
   createMatch,
+  getMatch,
 } from "@workspace/api-client-react";
 import type { QuickPlayStatus } from "@workspace/api-client-react";
 import Colors from "@/constants/colors";
@@ -119,7 +120,14 @@ export default function QuickPlayScreen() {
     (status: QuickPlayStatus) => {
       if (doneRef.current) return;
       if (status.status === "matched" && status.matchId) {
-        goToMatch(status.matchId);
+        // Safety net: only ever go to a game that is still being played, never
+        // back to one that just finished.
+        const matchId = status.matchId;
+        getMatch(matchId)
+          .then((data) => {
+            if (data.match.status === "in_progress") goToMatch(matchId);
+          })
+          .catch(() => goToMatch(matchId));
       } else if (status.status === "idle" && phaseRef.current === "searching") {
         // The server lost our place (e.g. it restarted). Join again.
         void startSearch();
