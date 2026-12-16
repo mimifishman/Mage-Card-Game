@@ -31,10 +31,16 @@ import SanctumBackground from "@/components/game/SanctumBackground";
 type PlayerSnapshot = { userId: string; displayName: string; seatIndex: number };
 
 export default function GameOverScreen() {
-  const { matchId, winnerUserId, players: playersParam } = useLocalSearchParams<{
+  const {
+    matchId,
+    winnerUserId,
+    players: playersParam,
+    rematchMatchId,
+  } = useLocalSearchParams<{
     matchId: string;
     winnerUserId: string;
     players: string;
+    rematchMatchId?: string;
   }>();
   const { user } = useAuth();
   const { getToken } = useClerkAuth();
@@ -68,6 +74,14 @@ export default function GameOverScreen() {
       params: code ? { matchId: newMatchId, inviteCode: code } : { matchId: newMatchId },
     });
   };
+
+  // The other player already started a rematch while we were on the final
+  // board: go straight to that room. (The open-matches discovery below can't
+  // see it, because the room already exists when its baseline is taken.)
+  useEffect(() => {
+    if (rematchMatchId) goToWaitingRoom(rematchMatchId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rematchMatchId]);
 
   const { data: matchData } = useGetMatch(matchId ?? "", {
     query: {
