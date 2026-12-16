@@ -188,52 +188,68 @@ export default function GameOverScreen() {
     displayNames[p.userId] = p.displayName;
   }
 
-  const didWin = winnerUserId === user?.id;
-  const winnerName = winnerUserId
-    ? (displayNames[winnerUserId] ?? winnerUserId.slice(0, 8))
-    : null;
+  // The match screen passes "" when nobody won (e.g. "End game for everyone"
+  // or a Quick Play opponent leaving). Fall back to the server's record.
+  const winnerId = winnerUserId || matchData?.match?.winnerUserId || "";
+  const noWinner = !winnerId;
+  const didWin = !noWinner && winnerId === user?.id;
+  const winnerName = winnerId ? (displayNames[winnerId] ?? winnerId.slice(0, 8)) : null;
 
-  // One musical sting as the screen lands — triumphant or somber. Respects
-  // the persisted mute setting inside playGameSfx.
+  // One musical sting as the screen lands — triumphant or somber. A match
+  // that ended with no winner gets no sting. Respects the persisted mute
+  // setting inside playGameSfx.
   useEffect(() => {
-    playGameSfx(didWin ? "fanfare" : "defeat");
+    if (!winnerUserId) return;
+    playGameSfx(winnerUserId === user?.id ? "fanfare" : "defeat");
   }, []);
 
   return (
     <View style={styles.container}>
       <SanctumBackground runeCenter={0.32} />
       {/* Win/lose mood wash over the sanctum. */}
-      <LinearGradient
-        colors={
-          didWin
-            ? (["transparent", "rgba(200,155,60,0.10)", "transparent"] as const)
-            : (["transparent", "rgba(200,16,46,0.10)", "transparent"] as const)
-        }
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
+      {!noWinner && (
+        <LinearGradient
+          colors={
+            didWin
+              ? (["transparent", "rgba(200,155,60,0.10)", "transparent"] as const)
+              : (["transparent", "rgba(200,16,46,0.10)", "transparent"] as const)
+          }
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      )}
       {didWin && <VictoryMotes />}
 
       <View style={[styles.content, { paddingTop: topInset + 40, paddingBottom: bottomInset + 24 }]}>
         <Animated.View entering={FadeInDown.duration(600)} style={styles.centerBlock}>
-          <View style={[styles.resultIcon, didWin ? styles.winIcon : styles.loseIcon]}>
+          <View
+            style={[
+              styles.resultIcon,
+              noWinner ? styles.endedIcon : didWin ? styles.winIcon : styles.loseIcon,
+            ]}
+          >
             <Ionicons
-              name={didWin ? "trophy" : "skull"}
+              name={noWinner ? "flag" : didWin ? "trophy" : "skull"}
               size={56}
-              color={didWin ? Colors.brand : Colors.accentRed}
+              color={noWinner ? Colors.textSecondary : didWin ? Colors.brand : Colors.accentRed}
             />
           </View>
 
-          <Text style={[styles.resultTitle, didWin ? styles.winTitle : styles.loseTitle]}>
-            {didWin ? "Victory!" : "Defeated"}
+          <Text
+            style={[
+              styles.resultTitle,
+              noWinner ? styles.endedTitle : didWin ? styles.winTitle : styles.loseTitle,
+            ]}
+          >
+            {noWinner ? "Match Ended" : didWin ? "Victory!" : "Defeated"}
           </Text>
 
           <Text style={styles.resultSub}>
-            {didWin
+            {noWinner
+              ? "The match ended with no winner."
+              : didWin
               ? "You conquered all challengers."
-              : winnerName
-              ? `${winnerName} wins the match!`
-              : "The match is over."}
+              : `${winnerName} wins the match!`}
           </Text>
 
           {!didWin && winnerName && (
@@ -246,7 +262,7 @@ export default function GameOverScreen() {
           <View style={styles.playersList}>
             {mergedPlayers.length > 0 ? (
               mergedPlayers.map((p) => {
-                const isWinner = p.userId === winnerUserId;
+                const isWinner = !!winnerId && p.userId === winnerId;
                 const color = seatColorFor(p.seatIndex);
                 return (
                   <View key={p.userId} style={[styles.playerRow, isWinner && styles.playerRowWinner]}>
@@ -448,6 +464,13 @@ const styles = StyleSheet.create({
   },
   loseTitle: {
     color: Colors.accentRed,
+  },
+  endedIcon: {
+    backgroundColor: "rgba(255,255,255,0.05)",
+    borderColor: Colors.borderLight,
+  },
+  endedTitle: {
+    color: Colors.textPrimary,
   },
   resultSub: {
     fontSize: 15,

@@ -60,6 +60,7 @@ import {
 import type { CardAction, ValidAction } from "@/lib/gameUtils";
 import { markLocalCast, useHitEffects } from "@/lib/hitEffects";
 import { getSfxMuted, playGameSfx, preloadSfx, setSfxMuted } from "@/lib/sfx";
+import { renameShortIds } from "@/lib/matchLog";
 import {
   CardFlightHost,
   CARD_FLIGHT_TTL_MS,
@@ -360,6 +361,9 @@ export default function MatchScreen() {
           p.isBot && mageName ? `${p.displayName} · ${mageName}` : p.displayName;
       }
       setDisplayNames(names);
+      // Log lines written before the names arrived (e.g. the opening
+      // "— turn 1") name players by a short id; put the real names in.
+      setEvents((prev) => renameShortIds(prev, names));
     }
   }, [matchData]);
 
