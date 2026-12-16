@@ -200,12 +200,9 @@ export default function LobbyScreen() {
 
   const handleEndMatch = (match: MyMatchItem) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const isQuickInProgress = match.visibility === "quick" && match.status === "in_progress";
     Alert.alert(
-      isQuickInProgress ? "Leave Match" : "End Match",
-      isQuickInProgress
-        ? "Leaving counts as a loss and your opponent wins. Are you sure?"
-        : "This will end the match for all players. Are you sure?",
+      "End Match",
+      "This will end the match for all players. Are you sure?",
       [
         { text: "Cancel", style: "cancel" },
         {

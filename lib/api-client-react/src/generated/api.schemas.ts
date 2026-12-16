@@ -548,6 +548,6 @@ export type RematchMatch200 = {
 
 export type AbandonMatch200 = {
   ok: true;
-  /** The opponent, when leaving was a Quick Play forfeit; otherwise null. */
+  /** Always null (an abandoned match has no winner). */
   winnerUserId?: string | null;
 };

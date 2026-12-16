@@ -1559,7 +1559,7 @@ export const useRematchMatch = <
 };
 
 /**
- * Friend and vs-AI matches end with no winner. Leaving a started Quick Play match is a forfeit, and the opponent is recorded as the winner.
+ * Every match type ends with no winner. If the match had started, the player who ended it is recorded as "forfeit" and the others as "no_result".
  * @summary Abandon a match (ends a waiting or in-progress match for all players)
  */
 export const getAbandonMatchUrl = (matchId: string) => {

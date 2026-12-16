@@ -1351,19 +1351,15 @@ export default function MatchScreen() {
     },
   });
 
-  // Leaving a Quick Play match is a forfeit (the opponent wins), not a cancel.
-  const isQuickMatch = matchData?.match?.visibility === "quick";
   const handleAbandon = useCallback(() => {
     setShowMenu(false);
     Alert.alert(
-      isQuickMatch ? "Leave Game" : "End Game",
-      isQuickMatch
-        ? "Leaving counts as a loss and your opponent wins. Are you sure?"
-        : "This will end the match for all players. Are you sure?",
+      "End Game",
+      "This will end the match for all players. Are you sure?",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: isQuickMatch ? "Leave" : "End Game",
+          text: "End Game",
           style: "destructive",
           onPress: () => {
             if (matchId) abandonMatchMutate({ matchId });
@@ -1371,7 +1367,7 @@ export default function MatchScreen() {
         },
       ],
     );
-  }, [matchId, abandonMatchMutate, isQuickMatch]);
+  }, [matchId, abandonMatchMutate]);
 
   const { mutate: submitAction, isPending: isSubmitting, reset: resetSubmit } = useSubmitGameAction({
     mutation: {
@@ -2222,7 +2218,7 @@ export default function MatchScreen() {
             style={({ pressed }) => [styles.menuItem, pressed && { opacity: 0.7 }]}
           >
             <Ionicons name="flag" size={16} color={Colors.accentRed} />
-            <Text style={styles.menuItemDanger}>{isQuickMatch ? "Leave game (forfeit)" : "End game for everyone"}</Text>
+            <Text style={styles.menuItemDanger}>End game for everyone</Text>
           </Pressable>
         </View>
       )}

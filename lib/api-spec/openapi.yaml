@@ -548,8 +548,8 @@ paths:
       operationId: abandonMatch
       summary: Abandon a match (ends a waiting or in-progress match for all players)
       description: >-
-        Friend and vs-AI matches end with no winner. Leaving a started Quick Play
-        match is a forfeit, and the opponent is recorded as the winner.
+        Every match type ends with no winner. If the match had started, the
+        player who ended it is recorded as "forfeit" and the others as "no_result".
       parameters:
         - $ref: "#/components/parameters/AuthorizationSessionHeader"
         - $ref: "#/components/parameters/SessionCookie"
@@ -573,7 +573,7 @@ paths:
                   winnerUserId:
                     type: string
                     nullable: true
-                    description: The opponent, when leaving was a Quick Play forfeit; otherwise null.
+                    description: Always null (an abandoned match has no winner).
         "403":
           description: Not a participant in this match.
           content:

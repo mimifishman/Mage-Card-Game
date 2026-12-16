@@ -361,16 +361,9 @@ router.post("/:id/abandon", async (req: Request, res: Response) => {
       return;
     }
 
-    // Leaving a started Quick Play match is a forfeit: the opponent wins, so
-    // nobody can dodge a loss by quitting. Friend and vs-AI matches keep the
-    // old behaviour (the match ends with no winner).
-    const others = data.players.filter((p) => p.userId !== userId);
-    const winnerUserId =
-      data.match.visibility !== "private" &&
-      data.match.status === "in_progress" &&
-      others.length === 1
-        ? others[0]!.userId
-        : null;
+    // Every match type ends with no winner when a player leaves. The leaver's
+    // record shows a forfeit if the match had started; others get no result.
+    const winnerUserId: string | null = null;
 
     const finished = await withMatchLock(id, () =>
       finishMatch(id, winnerUserId, { forfeitUserId: userId }),
