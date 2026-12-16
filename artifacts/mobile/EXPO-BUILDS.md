@@ -253,7 +253,7 @@ profile.
    - `artifacts/mobile: expo`
    - `artifacts/api-server: API Server`
 4. **Phone:** open **Mage Card Game Dev**. Enter this URL:
-   `https://99f11984-d608-4ef4-b532-be1cd634f14f-00-2uu2xbdtqoihl.expo.riker.replit.dev`
+   `https://99f11984-d608-4ef4-b532-be1cd634f14f-00-wnodbj4sz1fw.expo.pike.replit.dev`
 
 The dev app shows the code that is on **Replit**, not the code on GitHub.
 

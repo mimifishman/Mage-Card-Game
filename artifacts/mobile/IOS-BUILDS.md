@@ -64,7 +64,7 @@ Install it the same way. To use it:
 2. Make sure the **artifacts/mobile: expo** and **artifacts/api-server: API Server**
    workflows are running (Workflows tab → Run).
 3. Open **Mage Card Game Dev** on the iPhone and enter this URL:
-   `https://99f11984-d608-4ef4-b532-be1cd634f14f-00-2uu2xbdtqoihl.expo.riker.replit.dev`
+   `https://99f11984-d608-4ef4-b532-be1cd634f14f-00-wnodbj4sz1fw.expo.pike.replit.dev`
 
 You only need to rebuild the dev app when native parts change (new native packages,
 `app.json`, Expo SDK).
@@ -73,7 +73,7 @@ You only need to rebuild the dev app when native parts change (new native packag
 inlines. It must be `neat-fly-47`, never `clerk.magecardgame.com`:
 
 ```bash
-E=https://99f11984-d608-4ef4-b532-be1cd634f14f-00-2uu2xbdtqoihl.expo.riker.replit.dev
+E=https://99f11984-d608-4ef4-b532-be1cd634f14f-00-wnodbj4sz1fw.expo.pike.replit.dev
 U=$(curl -s -H "expo-platform: ios" "$E/" | python3 -c "import json,sys;print(json.load(sys.stdin)['launchAsset']['url'])")
 curl -s "$U" | grep -oE 'pk_(test|live)_[A-Za-z0-9]{20,}' | sort -u
 ```
