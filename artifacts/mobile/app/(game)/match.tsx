@@ -259,6 +259,8 @@ export default function MatchScreen() {
   // Set when the other player starts a rematch while we're still here, so the
   // results screen can go straight to that room.
   const rematchMatchIdRef = useRef<string | null>(null);
+  // True when that rematch is a stranger rematch that already started.
+  const rematchStartedRef = useRef(false);
   const [gameOverReveal, setGameOverReveal] = useState<{ winnerUserId: string | null } | null>(null);
   // Why a no-winner match ended, from the game_over frame (timeout /
   // disconnect forfeits), handed to the results screen.
@@ -425,6 +427,7 @@ export default function MatchScreen() {
           winnerUserId: winnerUserId ?? "",
           players: playersParamRef.current,
           ...(rematchMatchIdRef.current ? { rematchMatchId: rematchMatchIdRef.current } : {}),
+          ...(rematchStartedRef.current ? { rematchStarted: "1" } : {}),
           ...(endInfoRef.current?.reason ? { endReason: endInfoRef.current.reason } : {}),
           ...(endInfoRef.current?.forfeitUserId ? { forfeitUserId: endInfoRef.current.forfeitUserId } : {}),
         },
@@ -579,6 +582,7 @@ export default function MatchScreen() {
             remainingMs?: number;
             reason?: string;
             forfeitUserId?: string;
+            started?: boolean;
           };
           handleClockFrame(msg);
           if (
@@ -609,6 +613,12 @@ export default function MatchScreen() {
           // rematch-room discovery takes over from there.
           if (msg.type === "rematch" && revealShownRef.current) {
             if (msg.matchId) rematchMatchIdRef.current = msg.matchId;
+            rematchStartedRef.current = msg.started === true;
+            navigateToGameOver(revealWinnerRef.current);
+          }
+          // A stranger asks for a rematch (public matches): the results
+          // screen has the Accept button and the 15 s countdown.
+          if (msg.type === "rematch_offer" && revealShownRef.current) {
             navigateToGameOver(revealWinnerRef.current);
           }
         } catch {

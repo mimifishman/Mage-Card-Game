@@ -25,6 +25,29 @@ import { withMatchLock } from "../lib/matchLock";
 import { quickPlayQueue } from "../services/quickPlay";
 import { getOrCreateRematch } from "../services/rematch";
 import { disconnectedPlayers } from "../services/disconnects";
+import { RematchOffers, rematchWindowMs } from "../services/rematchOffers";
+
+/** Stranger rematches (public matches): everyone must accept within 15 s. */
+export const rematchOffers = new RematchOffers({
+  async createAndStart(oldMatchId, playerIds) {
+    const newId = await createRematch(oldMatchId, playerIds);
+    const started = await initializeAndStartMatch(newId);
+    if (!started.ok) {
+      await finishMatch(newId, null);
+      throw new Error(`Failed to start rematch: ${started.error}`);
+    }
+    return newId;
+  },
+  broadcast: (oldMatchId, payload) => broadcastToMatch(oldMatchId, { ...payload, oldMatchId }),
+  windowMs: rematchWindowMs,
+});
+
+/** Who must accept a stranger rematch: every human who didn't forfeit. */
+function rematchPlayerIds(data: MatchPlayersData): string[] {
+  return data.players
+    .filter((p) => !isBotProviderId(p.providerUserId) && p.result !== "forfeit")
+    .map((p) => p.userId);
+}
 
 type MatchPlayersData = NonNullable<Awaited<ReturnType<typeof getMatchWithPlayers>>>;
 
@@ -416,6 +439,23 @@ router.post("/:id/rematch", async (req: Request, res: Response) => {
       return;
     }
 
+    // Public matches (strangers): everyone accepts within the window, then
+    // the new match starts straight away.
+    if (data.match.visibility !== "private") {
+      const result = await rematchOffers.accept(id, userId, rematchPlayerIds(data));
+      if (!result.ok) {
+        res.status(409).json({ error: result.error, offer: result.offer });
+        return;
+      }
+      const offer = result.offer;
+      res.json({
+        ok: true,
+        ...(offer.newMatchId ? { matchId: offer.newMatchId } : {}),
+        offer,
+      });
+      return;
+    }
+
     // Both players may press Rematch: everyone gets the same room.
     const botIds = botUserIds(data);
     const { matchId: newMatchId } = await getOrCreateRematch(id, {
@@ -444,6 +484,44 @@ router.post("/:id/rematch", async (req: Request, res: Response) => {
   } catch (err) {
     req.log.error({ err }, "Failed to initiate rematch");
     res.status(500).json({ error: "Failed to initiate rematch" });
+  }
+});
+
+/** Current stranger-rematch offer for a finished public match (or none). */
+router.get("/:id/rematch-offer", async (req: Request, res: Response) => {
+  const userId = req.user!.internalUserId;
+  const { id } = req.params as { id: string };
+  try {
+    if (!(await isMatchPlayer(id, userId))) {
+      res.status(403).json({ error: "You are not a participant in this match" });
+      return;
+    }
+    res.json({ offer: rematchOffers.view(id) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to read rematch offer");
+    res.status(500).json({ error: "Failed to read rematch offer" });
+  }
+});
+
+/** Says no to a stranger rematch (also sent when leaving the results screen). */
+router.post("/:id/rematch/decline", async (req: Request, res: Response) => {
+  const userId = req.user!.internalUserId;
+  const { id } = req.params as { id: string };
+  try {
+    const data = await getMatchWithPlayers(id);
+    if (!data || !data.players.some((p) => p.userId === userId)) {
+      res.status(403).json({ error: "You are not a participant in this match" });
+      return;
+    }
+    if (data.match.status !== "finished" || data.match.visibility === "private") {
+      res.json({ ok: true, offer: null });
+      return;
+    }
+    const offer = await rematchOffers.decline(id, userId, rematchPlayerIds(data));
+    res.json({ ok: true, offer });
+  } catch (err) {
+    req.log.error({ err }, "Failed to decline rematch");
+    res.status(500).json({ error: "Failed to decline rematch" });
   }
 });
 

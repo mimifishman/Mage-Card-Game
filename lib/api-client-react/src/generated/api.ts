@@ -23,8 +23,10 @@ import type {
   BeginBrowserLoginParams,
   CreateMatchRequest,
   CreateMatchResponse,
+  DeclineRematch200,
   ErrorEnvelope,
   GameActionRequest,
+  GetRematchOffer200,
   HandleBrowserLoginCallbackParams,
   HealthStatus,
   JoinMatchRequest,
@@ -36,6 +38,7 @@ import type {
   MyMatchesResponse,
   QuickPlayStatus,
   RematchMatch200,
+  RematchMatch409,
   StartMatchResponse,
 } from "./api.schemas";
 
@@ -1474,8 +1477,8 @@ export const useSubmitGameAction = <
 };
 
 /**
- * Resets the match to waiting state and notifies all players via WebSocket to return to the waiting room.
- * @summary Request a rematch (resets match to waiting state)
+ * Friend and vs-AI matches: makes (or returns) the rematch room and notifies players via WebSocket. Public matches (Quick Play, open tables): accepts the stranger rematch offer; the first press opens it, and once every remaining player accepts within the window the new match starts at once and matchId is returned.
+ * @summary Request (or accept) a rematch
  */
 export const getRematchMatchUrl = (matchId: string) => {
   return `/api/matches/${matchId}/rematch`;
@@ -1492,7 +1495,7 @@ export const rematchMatch = async (
 };
 
 export const getRematchMatchMutationOptions = <
-  TError = ErrorType<ErrorEnvelope>,
+  TError = ErrorType<ErrorEnvelope | RematchMatch409>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -1533,13 +1536,15 @@ export type RematchMatchMutationResult = NonNullable<
   Awaited<ReturnType<typeof rematchMatch>>
 >;
 
-export type RematchMatchMutationError = ErrorType<ErrorEnvelope>;
+export type RematchMatchMutationError = ErrorType<
+  ErrorEnvelope | RematchMatch409
+>;
 
 /**
- * @summary Request a rematch (resets match to waiting state)
+ * @summary Request (or accept) a rematch
  */
 export const useRematchMatch = <
-  TError = ErrorType<ErrorEnvelope>,
+  TError = ErrorType<ErrorEnvelope | RematchMatch409>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -1557,6 +1562,179 @@ export const useRematchMatch = <
 > => {
   return useMutation(getRematchMatchMutationOptions(options));
 };
+
+/**
+ * Public matches only: says no to the rematch (also sent when leaving the results screen), which ends the offer for everyone.
+ * @summary Decline a stranger rematch
+ */
+export const getDeclineRematchUrl = (matchId: string) => {
+  return `/api/matches/${matchId}/rematch/decline`;
+};
+
+export const declineRematch = async (
+  matchId: string,
+  options?: RequestInit,
+): Promise<DeclineRematch200> => {
+  return customFetch<DeclineRematch200>(getDeclineRematchUrl(matchId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getDeclineRematchMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof declineRematch>>,
+    TError,
+    { matchId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof declineRematch>>,
+  TError,
+  { matchId: string },
+  TContext
+> => {
+  const mutationKey = ["declineRematch"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof declineRematch>>,
+    { matchId: string }
+  > = (props) => {
+    const { matchId } = props ?? {};
+
+    return declineRematch(matchId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type DeclineRematchMutationResult = NonNullable<
+  Awaited<ReturnType<typeof declineRematch>>
+>;
+
+export type DeclineRematchMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Decline a stranger rematch
+ */
+export const useDeclineRematch = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof declineRematch>>,
+    TError,
+    { matchId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof declineRematch>>,
+  TError,
+  { matchId: string },
+  TContext
+> => {
+  return useMutation(getDeclineRematchMutationOptions(options));
+};
+
+/**
+ * @summary Current stranger rematch offer for a finished public match
+ */
+export const getGetRematchOfferUrl = (matchId: string) => {
+  return `/api/matches/${matchId}/rematch-offer`;
+};
+
+export const getRematchOffer = async (
+  matchId: string,
+  options?: RequestInit,
+): Promise<GetRematchOffer200> => {
+  return customFetch<GetRematchOffer200>(getGetRematchOfferUrl(matchId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetRematchOfferQueryKey = (matchId: string) => {
+  return [`/api/matches/${matchId}/rematch-offer`] as const;
+};
+
+export const getGetRematchOfferQueryOptions = <
+  TData = Awaited<ReturnType<typeof getRematchOffer>>,
+  TError = ErrorType<unknown>,
+>(
+  matchId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getRematchOffer>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetRematchOfferQueryKey(matchId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getRematchOffer>>> = ({
+    signal,
+  }) => getRematchOffer(matchId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!matchId,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getRematchOffer>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetRematchOfferQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getRematchOffer>>
+>;
+export type GetRematchOfferQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Current stranger rematch offer for a finished public match
+ */
+
+export function useGetRematchOffer<
+  TData = Awaited<ReturnType<typeof getRematchOffer>>,
+  TError = ErrorType<unknown>,
+>(
+  matchId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getRematchOffer>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetRematchOfferQueryOptions(matchId, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 /**
  * Every match type ends with no winner. If the match had started, the player who ended it is recorded as "forfeit" and the others as "no_result".

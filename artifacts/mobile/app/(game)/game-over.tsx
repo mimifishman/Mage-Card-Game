@@ -22,7 +22,12 @@ import {
   useRematchMatch,
   useGetMyMatches,
   getGetMyMatchesQueryKey,
+  useGetRematchOffer,
+  getGetRematchOfferQueryKey,
+  declineRematch,
 } from "@workspace/api-client-react";
+import type { RematchOffer } from "@workspace/api-client-react";
+import { Countdown } from "@/components/game/TurnClockPill";
 import Colors, { seatColorFor } from "@/constants/colors";
 import { Gradients, Type } from "@/constants/theme";
 import { Easings, useReduceMotion } from "@/lib/motion";
@@ -39,6 +44,7 @@ export default function GameOverScreen() {
     rematchMatchId,
     endReason: endReasonParam,
     forfeitUserId: forfeitUserIdParam,
+    rematchStarted,
   } = useLocalSearchParams<{
     matchId: string;
     winnerUserId: string;
@@ -47,6 +53,8 @@ export default function GameOverScreen() {
     /** timeout | disconnect, from the game_over frame (public matches). */
     endReason?: string;
     forfeitUserId?: string;
+    /** "1" when rematchMatchId is a stranger rematch that already started. */
+    rematchStarted?: string;
   }>();
   const { user } = useAuth();
   const { getToken } = useClerkAuth();
@@ -81,11 +89,20 @@ export default function GameOverScreen() {
     });
   };
 
+  // A stranger rematch starts at once: go straight to the board.
+  const goToMatch = (newMatchId: string) => {
+    if (hasNavigatedRef.current) return;
+    hasNavigatedRef.current = true;
+    router.replace({ pathname: "/(game)/match", params: { matchId: newMatchId } });
+  };
+
   // The other player already started a rematch while we were on the final
   // board: go straight to that room. (The open-matches discovery below can't
   // see it, because the room already exists when its baseline is taken.)
   useEffect(() => {
-    if (rematchMatchId) goToWaitingRoom(rematchMatchId);
+    if (!rematchMatchId) return;
+    if (rematchStarted === "1") goToMatch(rematchMatchId);
+    else goToWaitingRoom(rematchMatchId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rematchMatchId]);
 
@@ -97,6 +114,60 @@ export default function GameOverScreen() {
       staleTime: 0,
     },
   });
+
+  // Public matches (Quick Play, open tables) use the stranger rematch: every
+  // remaining player accepts within 15 s or everyone goes back to the lobby.
+  const isPublic = !!matchData?.match?.visibility && matchData.match.visibility !== "private";
+  const [offer, setOffer] = useState<RematchOffer | null>(null);
+  // Local deadline for the offer, counted from when it arrived.
+  const [offerDeadline, setOfferDeadline] = useState<number | null>(null);
+  const settledRef = useRef(false);
+
+  const applyOffer = (next: RematchOffer | null | undefined) => {
+    if (!next || hasNavigatedRef.current) return;
+    setOffer(next);
+    // A late poll answer can carry an older remainingMs: the deadline only
+    // ever moves earlier, so the countdown never jumps back up.
+    if (next.status === "pending") {
+      const deadline = Date.now() + next.remainingMs;
+      setOfferDeadline((prev) => (prev ? Math.min(prev, deadline) : deadline));
+    }
+    if (next.status === "accepted" && next.newMatchId) {
+      goToMatch(next.newMatchId);
+      return;
+    }
+    if ((next.status === "expired" || next.status === "declined") && !settledRef.current) {
+      settledRef.current = true;
+      // Both go back to the lobby (scope doc); a beat to read why first.
+      setTimeout(() => {
+        if (hasNavigatedRef.current) return;
+        hasNavigatedRef.current = true;
+        router.dismissTo("/(game)/lobby");
+      }, 2500);
+    }
+  };
+
+  // Safety net for a missed socket frame (and for reopening this screen).
+  const { data: offerData } = useGetRematchOffer(matchId ?? "", {
+    query: {
+      queryKey: getGetRematchOfferQueryKey(matchId ?? ""),
+      enabled: !!matchId && isPublic,
+      refetchInterval: 2000,
+    },
+  });
+  useEffect(() => {
+    applyOffer(offerData?.offer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerData]);
+
+  const leaveToLobby = () => {
+    // Saying no right away spares the other player the 15 s wait.
+    if (isPublic && matchId && offer?.status !== "expired" && offer?.status !== "declined") {
+      declineRematch(matchId).catch(() => {});
+    }
+    hasNavigatedRef.current = true;
+    router.dismissTo("/(game)/lobby");
+  };
 
   const { data: myMatchesData } = useGetMyMatches({
     query: {
@@ -110,7 +181,7 @@ export default function GameOverScreen() {
   // Catches every player the transient WS "rematch" message may miss.
   useEffect(() => {
     const matches = myMatchesData?.matches;
-    if (!matches) return;
+    if (!matches || isPublic) return;
 
     const waitingIds = matches
       .filter((m) => m.status === "waiting")
@@ -141,13 +212,23 @@ export default function GameOverScreen() {
   const { mutate: requestRematch, isPending: isRequestingRematch } = useRematchMatch({
     mutation: {
       onSuccess: (data) => {
+        if (data.offer) {
+          // Stranger rematch: started now, or waiting for the others.
+          if (data.matchId) goToMatch(data.matchId);
+          else applyOffer(data.offer);
+          return;
+        }
         // Response carries no inviteCode; the waiting room resolves it from its own match poll.
-        goToWaitingRoom(data.matchId);
+        if (data.matchId) goToWaitingRoom(data.matchId);
       },
       onError: (err: unknown) => {
         setRematchRequested(false);
-        const msg = (err as { data?: { error?: string } })?.data?.error ?? "Rematch failed";
-        Alert.alert("Rematch Error", msg);
+        const body = (err as { data?: { error?: string; offer?: RematchOffer } })?.data;
+        if (body?.offer) {
+          applyOffer(body.offer);
+          return;
+        }
+        Alert.alert("Rematch Error", body?.error ?? "Rematch failed");
       },
     },
   });
@@ -172,9 +253,21 @@ export default function GameOverScreen() {
       ws.onmessage = (event) => {
         if (!mounted) return;
         try {
-          const msg = JSON.parse(event.data as string) as { type: string; matchId?: string };
+          const msg = JSON.parse(event.data as string) as {
+            type: string;
+            matchId?: string;
+            started?: boolean;
+            offer?: RematchOffer;
+          };
           if (msg.type === "rematch" && msg.matchId) {
-            goToWaitingRoom(msg.matchId);
+            if (msg.started) goToMatch(msg.matchId);
+            else goToWaitingRoom(msg.matchId);
+          }
+          if (
+            (msg.type === "rematch_offer" || msg.type === "rematch_expired" || msg.type === "rematch_declined") &&
+            msg.offer
+          ) {
+            applyOffer(msg.offer);
           }
         } catch {
           // ignore parse errors
@@ -234,6 +327,31 @@ export default function GameOverScreen() {
     if (!winnerUserId) return;
     playGameSfx(winnerUserId === user?.id ? "fanfare" : "defeat");
   }, []);
+
+  // Stranger rematch bits for the buttons area.
+  const iAccepted = !!user?.id && !!offer?.acceptedUserIds.includes(user.id);
+  const offerFromId = offer?.acceptedUserIds.find((id) => id !== user?.id);
+  const offerFromName = offerFromId ? (displayNames[offerFromId] ?? "Your opponent") : "Your opponent";
+  const waitingOnNames =
+    (offer?.playerIds ?? [])
+      .filter((id) => !offer?.acceptedUserIds.includes(id))
+      .map((id) => displayNames[id] ?? "your opponent")
+      .join(" and ") || "your opponent";
+  // No rematch for a player who forfeited out of a game that played on (the
+  // match isn't finished), or once a stranger rematch is off.
+  const matchStillGoing = !!matchData?.match && matchData.match.status !== "finished";
+  const offerClosed = offer?.status === "expired" || offer?.status === "declined";
+  // A stranger rematch is only for the players who didn't forfeit, and needs
+  // two of them: after a 1v1 forfeit there is nobody left to rematch.
+  const forfeitIds = new Set(
+    [forfeiterId, ...(matchData?.players ?? []).filter((p) => p.result === "forfeit").map((p) => p.userId)].filter(
+      Boolean,
+    ) as string[],
+  );
+  const stayers = mergedPlayers.filter((p) => !forfeitIds.has(p.userId));
+  const publicRematchPossible = !isPublic || (stayers.length >= 2 && !forfeitIds.has(user?.id ?? ""));
+  const canRematch =
+    !matchStillGoing && !offerClosed && !(isPublic && iAccepted) && publicRematchPossible;
 
   return (
     <View style={styles.container}>
@@ -323,6 +441,30 @@ export default function GameOverScreen() {
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(300).duration(600)} style={styles.buttons}>
+          {isPublic && offer && (
+            <View style={styles.offerCard} testID="rematch-offer">
+              <Ionicons
+                name={offer.status === "pending" ? "hourglass-outline" : "close-circle-outline"}
+                size={16}
+                color={offer.status === "pending" ? Colors.brand : Colors.textMuted}
+              />
+              <Text style={styles.offerText}>
+                {offer.status === "pending"
+                  ? iAccepted
+                    ? `Waiting for ${waitingOnNames} to accept · `
+                    : `${offerFromName} wants a rematch · `
+                  : offer.status === "declined"
+                  ? `${offer.declinedUserId === user?.id ? "You" : (displayNames[offer.declinedUserId ?? ""] ?? "Your opponent")} declined the rematch. Back to the lobby…`
+                  : offer.status === "expired"
+                  ? "Nobody accepted in time. Back to the lobby…"
+                  : "Starting the rematch…"}
+                {offer.status === "pending" && offerDeadline ? (
+                  <Countdown deadline={offerDeadline} style={styles.offerTime} />
+                ) : null}
+              </Text>
+            </View>
+          )}
+          {canRematch && (
           <Pressable
             onPress={() => {
               if (!matchId || isRequestingRematch || rematchRequested) return;
@@ -344,12 +486,20 @@ export default function GameOverScreen() {
                 <Ionicons name="refresh" size={20} color="#FFF" />
               )}
               <Text style={styles.playAgainText}>
-                {isRequestingRematch || rematchRequested ? "Rematch requested…" : "Rematch"}
+                {isRequestingRematch || rematchRequested
+                  ? isPublic
+                    ? "Waiting for the others…"
+                    : "Rematch requested…"
+                  : isPublic && offer?.status === "pending"
+                  ? "Accept rematch"
+                  : "Rematch"}
               </Text>
             </LinearGradient>
           </Pressable>
+          )}
           <Pressable
-            onPress={() => router.replace("/(game)/lobby")}
+            onPress={leaveToLobby}
+            testID="back-to-lobby"
             style={({ pressed }) => [styles.lobbyBtn, pressed && { opacity: 0.8 }]}
           >
             <Ionicons name="home-outline" size={20} color={Colors.textMuted} />
@@ -602,6 +752,27 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontFamily: "Inter_700Bold",
     color: "#FFF",
+  },
+  offerCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(200,155,60,0.45)",
+    backgroundColor: "rgba(24,24,54,0.9)",
+  },
+  offerText: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.textPrimary,
+  },
+  offerTime: {
+    fontFamily: "Inter_700Bold",
+    color: Colors.brand,
   },
   lobbyBtn: {
     flexDirection: "row",
