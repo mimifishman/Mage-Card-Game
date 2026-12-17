@@ -24,7 +24,15 @@ import Animated, {
 } from "react-native-reanimated";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useCreateMatch, useJoinMatch, useGetMyMatches, useAbandonMatch, getGetMyMatchesQueryKey } from "@workspace/api-client-react";
+import {
+  useCreateMatch,
+  useJoinMatch,
+  useGetMyMatches,
+  useAbandonMatch,
+  getGetMyMatchesQueryKey,
+  useListOpenTables,
+  getListOpenTablesQueryKey,
+} from "@workspace/api-client-react";
 import type { MyMatchItem } from "@workspace/api-client-react";
 import { useAuth } from "@/lib/auth";
 import Colors from "@/constants/colors";
@@ -50,6 +58,11 @@ export default function LobbyScreen() {
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
   const [pendingPersona, setPendingPersona] = useState<BotPersonaOption["key"] | null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
+  // Create panel: private (invite code) or open (listed in Browse tables),
+  // with 2-4 seats.
+  const [showCreatePanel, setShowCreatePanel] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createSeats, setCreateSeats] = useState(4);
 
   const createScale = useSharedValue(1);
   const joinScale = useSharedValue(1);
@@ -81,6 +94,18 @@ export default function LobbyScreen() {
     }, [refetchMyMatches]),
   );
   const playersSearching = usePlayersSearching(isFocused);
+
+  // How many open tables are waiting, for the Browse tables card.
+  const { data: openTablesData } = useListOpenTables({
+    query: {
+      queryKey: getListOpenTablesQueryKey(),
+      enabled: isFocused,
+      refetchInterval: 10_000,
+    },
+  });
+  const openTableCount = (openTablesData?.tables ?? []).filter(
+    (t) => !t.players.some((p) => p.userId === user?.id),
+  ).length;
 
   const { mutate: createMatch, isPending: isCreating, variables: createVars } = useCreateMatch({
     mutation: {
@@ -141,7 +166,17 @@ export default function LobbyScreen() {
       withTiming(0.95, { duration: 100 }),
       withTiming(1, { duration: 100 }),
     );
-    createMatch({ data: {} });
+    setShowCreatePanel((v) => !v);
+  };
+
+  const handleConfirmCreate = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    createMatch({ data: { visibility: createOpen ? "open" : "private", seats: createSeats } });
+  };
+
+  const handleBrowseTables = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.push("/(game)/browse-tables");
   };
 
   const handleQuickPlay = () => {
@@ -314,6 +349,29 @@ export default function LobbyScreen() {
           </Pressable>
         </Animated.View>
 
+        <Animated.View entering={FadeInDown.delay(215).duration(600)}>
+          <Pressable
+            onPress={handleBrowseTables}
+            style={({ pressed }) => [styles.actionCardInner, pressed && { opacity: 0.85 }]}
+            testID="browse-tables-button"
+          >
+            <LinearGradient colors={Gradients.panel} style={styles.vsAiCardGradient}>
+              <View style={[styles.actionIconBg, styles.vsAiIconBg, { backgroundColor: "rgba(61,240,192,0.12)" }]}>
+                <MaterialCommunityIcons name="table-chair" size={26} color="#3DF0C0" />
+              </View>
+              <View style={styles.vsAiTextCol}>
+                <Text style={[styles.actionTitle, { color: "#3DF0C0" }]}>Open Tables</Text>
+                <Text style={styles.actionDesc}>
+                  {openTableCount > 0
+                    ? `${openTableCount} table${openTableCount === 1 ? "" : "s"} waiting for players. Sit down or host one.`
+                    : "Sit down at a table for 2 to 4, or host one anyone can join"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+            </LinearGradient>
+          </Pressable>
+        </Animated.View>
+
         <Animated.View entering={FadeInDown.delay(250).duration(600)} style={styles.cardsRow}>
           <Animated.View style={[styles.actionCard, createStyle]}>
             <Pressable
@@ -435,6 +493,62 @@ export default function LobbyScreen() {
           </Animated.View>
         )}
 
+        {showCreatePanel && (
+          <Animated.View entering={FadeInDown.duration(400)} style={styles.createPanel} testID="create-panel">
+            <View style={styles.createToggle}>
+              {[
+                { open: false, label: "Private", hint: "Friends join with a code" },
+                { open: true, label: "Open", hint: "Anyone can join from Open Tables" },
+              ].map((opt) => (
+                <Pressable
+                  key={opt.label}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setCreateOpen(opt.open);
+                  }}
+                  style={[styles.createOption, createOpen === opt.open && styles.createOptionOn]}
+                  testID={`create-${opt.label.toLowerCase()}`}
+                >
+                  <Text style={[styles.createOptionLabel, createOpen === opt.open && { color: Colors.brand }]}>
+                    {opt.label}
+                  </Text>
+                  <Text style={styles.createOptionHint}>{opt.hint}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.createSeatsRow}>
+              <Text style={styles.createSeatsLabel}>Seats</Text>
+              {[2, 3, 4].map((n) => (
+                <Pressable
+                  key={n}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setCreateSeats(n);
+                  }}
+                  style={[styles.createSeatChip, createSeats === n && styles.createOptionOn]}
+                  testID={`create-seats-${n}`}
+                >
+                  <Text style={[styles.createOptionLabel, createSeats === n && { color: Colors.brand }]}>{n}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              onPress={handleConfirmCreate}
+              disabled={isCreating}
+              style={({ pressed }) => [styles.createBtn, pressed && { opacity: 0.85 }]}
+              testID="confirm-create-button"
+            >
+              {isCreatingMultiplayer ? (
+                <ActivityIndicator color={Colors.bgDeep} size="small" />
+              ) : (
+                <Text style={styles.createBtnText}>
+                  {createOpen ? `Host open table (${createSeats} seats)` : `Create private match (${createSeats} seats)`}
+                </Text>
+              )}
+            </Pressable>
+          </Animated.View>
+        )}
+
         {showJoinInput && (
           <Animated.View entering={FadeInDown.duration(400)} style={styles.joinInputSection}>
             <View style={styles.joinInputWrapper}>
@@ -478,7 +592,11 @@ export default function LobbyScreen() {
                 <View style={styles.matchCardLeft}>
                   <View style={styles.matchCardHeader}>
                     <Text style={styles.matchCode}>
-                      {match.visibility === "quick" ? "Quick Play" : `Match ${match.inviteCode}`}
+                      {match.visibility === "quick"
+                        ? "Quick Play"
+                        : match.visibility === "open"
+                        ? "Open table"
+                        : `Match ${match.inviteCode}`}
                     </Text>
                     <View
                       style={[
@@ -646,6 +764,74 @@ const styles = StyleSheet.create({
   vsAiTextCol: {
     flex: 1,
     gap: 4,
+  },
+  createPanel: {
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: "rgba(16,16,36,0.92)",
+    padding: 14,
+  },
+  createToggle: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  createOption: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.bgCard,
+    padding: 10,
+    gap: 2,
+  },
+  createOptionOn: {
+    borderColor: Colors.brand,
+    backgroundColor: "rgba(200,155,60,0.14)",
+  },
+  createOptionLabel: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: Colors.textSecondary,
+  },
+  createOptionHint: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: Colors.textMuted,
+  },
+  createSeatsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  createSeatsLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.textSecondary,
+    marginRight: 4,
+  },
+  createSeatChip: {
+    width: 44,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.bgCard,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  createBtn: {
+    backgroundColor: Colors.brand,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  createBtnText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: Colors.bgDeep,
   },
   joinInputSection: {
     gap: 12,

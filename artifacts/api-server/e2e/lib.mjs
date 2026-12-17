@@ -96,7 +96,7 @@ export class Player {
   /** Opens a match socket and waits until the server has put it in the room. */
   async joinMatch(matchId, opts = {}) {
     const sock = await this.connect(`matchId=${matchId}`, opts);
-    await sock.waitFor((f) => f.type === "reconnect_state", 5000, "reconnect_state");
+    await sock.waitFor((f) => f.type === "reconnect_state" || f.type === "joined_match", 5000, "reconnect_state");
     return sock;
   }
 

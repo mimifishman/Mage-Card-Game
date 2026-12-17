@@ -18,6 +18,8 @@ export interface WsClient {
   watchesQueue: boolean;
   /** Epoch ms of the last protocol pong; 0 until the socket first answers one. */
   lastPongAt: number;
+  /** True for the Browse tables screen's socket (`/ws?lobby=open`). */
+  watchesLobby: boolean;
 }
 
 /**
@@ -44,10 +46,20 @@ export interface MatchPresenceListener {
   joined(matchId: string, userId: string): void;
   left(matchId: string, userId: string): void;
 }
-let presenceListener: MatchPresenceListener | null = null;
+const presenceListeners = new Set<MatchPresenceListener>();
 
-export function setMatchPresenceListener(listener: MatchPresenceListener | null): void {
-  presenceListener = listener;
+export function addMatchPresenceListener(listener: MatchPresenceListener): () => void {
+  presenceListeners.add(listener);
+  return () => presenceListeners.delete(listener);
+}
+
+/**
+ * Open-table lobby (`/ws?lobby=open`): the Browse tables screen's socket.
+ * The open-tables service sends it the table list on open and on changes.
+ */
+let lobbyOpened: ((send: (payload: unknown) => void) => void) | null = null;
+export function onLobbyWatcherOpened(cb: ((send: (payload: unknown) => void) => void) | null): void {
+  lobbyOpened = cb;
 }
 
 const clients = new Map<WebSocket, WsClient>();
@@ -133,6 +145,7 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
     matchId: null,
     watchesQueue: urlParams.get("queue") === "quick",
     lastPongAt: 0,
+    watchesLobby: urlParams.get("lobby") === "open",
   };
   clients.set(ws, client);
   ws.on("pong", () => {
@@ -160,6 +173,13 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
   if (client.watchesQueue) {
     // The searching screen's socket: no match room, just queue events.
     queueWatchListener?.opened(client.userId);
+    return;
+  }
+
+  if (client.watchesLobby) {
+    lobbyOpened?.((payload) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+    });
     return;
   }
 
@@ -241,10 +261,12 @@ function joinRoom(ws: WebSocket, client: WsClient, matchId: string): void {
     matchRooms.set(matchId, new Set());
   }
   matchRooms.get(matchId)!.add(ws);
-  try {
-    presenceListener?.joined(matchId, client.userId);
-  } catch (err) {
-    logger.warn({ err, matchId }, "Presence listener failed on join");
+  for (const listener of presenceListeners) {
+    try {
+      listener.joined(matchId, client.userId);
+    } catch (err) {
+      logger.warn({ err, matchId }, "Presence listener failed on join");
+    }
   }
 }
 
@@ -307,6 +329,10 @@ async function pushCurrentState(ws: WebSocket, userId: string, matchId: string):
         .map((p) => p.userId);
       const view = buildPlayerView(engineState, userId, botIds);
       ws.send(JSON.stringify({ type: "reconnect_state", state: view }));
+    } else if (!engineState && ws.readyState === WebSocket.OPEN) {
+      // A match that hasn't started (waiting room): confirm the socket is in
+      // the room, so the client knows it will hear joins, leaves and the start.
+      ws.send(JSON.stringify({ type: "joined_match", matchId }));
     }
   } catch (err) {
     logger.warn({ err, matchId }, "Failed to send reconnect state");
@@ -320,10 +346,12 @@ function leaveRoom(ws: WebSocket, matchId: string, userId: string): void {
     if (room.size === 0) matchRooms.delete(matchId);
   }
   if (!getConnectedUserIds(matchId).includes(userId)) {
-    try {
-      presenceListener?.left(matchId, userId);
-    } catch (err) {
-      logger.warn({ err, matchId }, "Presence listener failed on leave");
+    for (const listener of presenceListeners) {
+      try {
+        listener.left(matchId, userId);
+      } catch (err) {
+        logger.warn({ err, matchId }, "Presence listener failed on leave");
+      }
     }
   }
 }
@@ -397,6 +425,20 @@ export function sendToUserSockets(userId: string, payload: unknown): void {
   const data = JSON.stringify(payload);
   for (const client of clients.values()) {
     if (client.userId === userId && client.ws.readyState === WebSocket.OPEN) {
+      try {
+        client.ws.send(data);
+      } catch {
+        // The close handler cleans up a dying socket.
+      }
+    }
+  }
+}
+
+/** Sends to every open Browse tables socket. */
+export function sendToLobbyWatchers(payload: unknown): void {
+  const data = JSON.stringify(payload);
+  for (const client of clients.values()) {
+    if (client.watchesLobby && client.ws.readyState === WebSocket.OPEN) {
       try {
         client.ws.send(data);
       } catch {

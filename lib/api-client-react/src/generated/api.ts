@@ -30,6 +30,7 @@ import type {
   HandleBrowserLoginCallbackParams,
   HealthStatus,
   JoinMatchRequest,
+  ListOpenTables200,
   LogoutSuccess,
   MatchDetailsResponse,
   MatchStateResponse,
@@ -809,6 +810,82 @@ export function useGetQuickPlayStatus<
 }
 
 /**
+ * Oldest first. The Browse tables screen also opens `/ws?lobby=open`, which pushes `open_tables` with the same list whenever it changes.
+ * @summary Open tables waiting for players (Browse tables)
+ */
+export const getListOpenTablesUrl = () => {
+  return `/api/matchmaking/open`;
+};
+
+export const listOpenTables = async (
+  options?: RequestInit,
+): Promise<ListOpenTables200> => {
+  return customFetch<ListOpenTables200>(getListOpenTablesUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListOpenTablesQueryKey = () => {
+  return [`/api/matchmaking/open`] as const;
+};
+
+export const getListOpenTablesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listOpenTables>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listOpenTables>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListOpenTablesQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listOpenTables>>> = ({
+    signal,
+  }) => listOpenTables({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listOpenTables>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListOpenTablesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listOpenTables>>
+>;
+export type ListOpenTablesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Open tables waiting for players (Browse tables)
+ */
+
+export function useListOpenTables<
+  TData = Awaited<ReturnType<typeof listOpenTables>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listOpenTables>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListOpenTablesQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
  * Pairs the caller with the player who has waited longest, creating and starting the match (status matched), or queues them (status searching).
  * @summary Search for a 1v1 opponent
  */
@@ -1132,6 +1209,91 @@ export const useCreateMatch = <
   TContext
 > => {
   return useMutation(getCreateMatchMutationOptions(options));
+};
+
+/**
+ * Takes a seat at an open table from Browse tables. If that fills the table, the match starts at once (status in_progress).
+ * @summary Sit down at an open table (no code needed)
+ */
+export const getJoinOpenTableUrl = (matchId: string) => {
+  return `/api/matches/${matchId}/join`;
+};
+
+export const joinOpenTable = async (
+  matchId: string,
+  options?: RequestInit,
+): Promise<CreateMatchResponse> => {
+  return customFetch<CreateMatchResponse>(getJoinOpenTableUrl(matchId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getJoinOpenTableMutationOptions = <
+  TError = ErrorType<ErrorEnvelope>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof joinOpenTable>>,
+    TError,
+    { matchId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof joinOpenTable>>,
+  TError,
+  { matchId: string },
+  TContext
+> => {
+  const mutationKey = ["joinOpenTable"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof joinOpenTable>>,
+    { matchId: string }
+  > = (props) => {
+    const { matchId } = props ?? {};
+
+    return joinOpenTable(matchId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type JoinOpenTableMutationResult = NonNullable<
+  Awaited<ReturnType<typeof joinOpenTable>>
+>;
+
+export type JoinOpenTableMutationError = ErrorType<ErrorEnvelope>;
+
+/**
+ * @summary Sit down at an open table (no code needed)
+ */
+export const useJoinOpenTable = <
+  TError = ErrorType<ErrorEnvelope>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof joinOpenTable>>,
+    TError,
+    { matchId: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof joinOpenTable>>,
+  TError,
+  { matchId: string },
+  TContext
+> => {
+  return useMutation(getJoinOpenTableMutationOptions(options));
 };
 
 /**

@@ -112,6 +112,8 @@ export interface MatchSummary {
   id: string;
   inviteCode: string;
   status: MatchSummaryStatus;
+  visibility?: MatchVisibility;
+  seats?: number;
 }
 
 /**
@@ -127,11 +129,30 @@ export const CreateMatchRequestBotPersona = {
   random: "random",
 } as const;
 
+/**
+ * Multiplayer only. "open" lists the table in Browse tables so anyone can join without a code; it starts on its own when full.
+ */
+export type CreateMatchRequestVisibility =
+  (typeof CreateMatchRequestVisibility)[keyof typeof CreateMatchRequestVisibility];
+
+export const CreateMatchRequestVisibility = {
+  private: "private",
+  open: "open",
+} as const;
+
 export interface CreateMatchRequest {
   /** When true, creates a solo match against the AI opponent: the bot is seated automatically and the match starts immediately (status will be in_progress in the response). */
   vsAi?: boolean;
   /** Optional bot style for vs-AI matches. "random" picks one of the concrete personas per match — rematches roll a fresh persona. When omitted, the server falls back to its legacy per-match persona selection. Ignored for multiplayer matches. */
   botPersona?: CreateMatchRequestBotPersona;
+  /** Multiplayer only. "open" lists the table in Browse tables so anyone can join without a code; it starts on its own when full. */
+  visibility?: CreateMatchRequestVisibility;
+  /**
+   * Multiplayer only. Seats at the table; defaults to 4.
+   * @minimum 2
+   * @maximum 4
+   */
+  seats?: number;
 }
 
 export interface CreateMatchResponse {
@@ -194,7 +215,7 @@ export const MatchDetailsBotPersona = {
 } as const;
 
 /**
- * Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect).
+ * Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect). Open tables that never started: host_left or expired (nobody started it within 10 minutes).
  */
 export type MatchDetailsEndReason =
   | (typeof MatchDetailsEndReason)[keyof typeof MatchDetailsEndReason]
@@ -205,6 +226,8 @@ export const MatchDetailsEndReason = {
   abandon: "abandon",
   timeout: "timeout",
   disconnect: "disconnect",
+  host_left: "host_left",
+  expired: "expired",
 } as const;
 
 /**
@@ -231,7 +254,9 @@ export interface MatchDetails {
   /** The bot style chosen for this vs-AI match, or null when unset (multiplayer matches, or legacy hash-based persona selection). */
   botPersona?: MatchDetailsBotPersona;
   visibility?: MatchVisibility;
-  /** Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect). */
+  /** Seats at the table (2-4). */
+  seats?: number;
+  /** Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect). Open tables that never started: host_left or expired (nobody started it within 10 minutes). */
   endReason?: MatchDetailsEndReason;
   /** The concrete persona actually playing this match. Equal to botPersona for direct choices; for botPersona="random" this is the per-match resolved persona (re-rolled on each rematch). */
   botPersonaResolved?: MatchDetailsBotPersonaResolved;
@@ -575,6 +600,25 @@ export interface PlayerGameView {
   turnClock?: TurnClock;
 }
 
+export type OpenTablePlayersItem = {
+  userId: string;
+  displayName: string;
+};
+
+export interface OpenTable {
+  matchId: string;
+  hostUserId: string;
+  hostName: string;
+  seats: number;
+  playerCount: number;
+  players: OpenTablePlayersItem[];
+  createdAt: string;
+  /** How long the table has been waiting. */
+  waitingMs: number;
+  /** Time left before the table closes unstarted. */
+  closesInMs: number;
+}
+
 export type RematchOfferStatus =
   (typeof RematchOfferStatus)[keyof typeof RematchOfferStatus];
 
@@ -625,6 +669,10 @@ export type HandleBrowserLoginCallbackParams = {
   code?: string;
   state?: string;
   iss?: string;
+};
+
+export type ListOpenTables200 = {
+  tables: OpenTable[];
 };
 
 export type RematchMatch200 = {

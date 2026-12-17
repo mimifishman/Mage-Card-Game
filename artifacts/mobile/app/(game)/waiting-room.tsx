@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -28,6 +28,8 @@ import {
   useAbandonMatch,
   getGetMatchQueryKey,
 } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useAuth as useClerkAuth } from "@clerk/clerk-expo";
 import Colors, { seatColorFor } from "@/constants/colors";
 import { Gradients } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
@@ -38,7 +40,10 @@ export default function WaitingRoomScreen() {
     inviteCode: string;
   }>();
   const { user } = useAuth();
+  const { getToken } = useClerkAuth();
+  const queryClient = useQueryClient();
   const router = useRouter();
+  const leftRef = useRef(false);
   const insets = useSafeAreaInsets();
   const [copied, setCopied] = useState(false);
 
@@ -68,6 +73,80 @@ export default function WaitingRoomScreen() {
 
   const players = matchData?.players ?? [];
   const matchStatus = matchData?.match?.status;
+  const isOpenTable = matchData?.match?.visibility === "open";
+  const seats = matchData?.match?.seats ?? 4;
+
+  // Live room: joins, leaves, the start (an open table starts by itself when
+  // full) and the table closing. Being connected here is also how the server
+  // knows the host is still in the waiting room.
+  useEffect(() => {
+    if (!matchId) return;
+    let mounted = true;
+    let ws: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const refresh = () => queryClient.invalidateQueries({ queryKey: getGetMatchQueryKey(matchId) });
+
+    async function connect() {
+      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
+      if (!domain) return;
+      let token: string | null = null;
+      try {
+        token = await getToken();
+      } catch {
+        // polling covers it
+      }
+      if (!mounted) return;
+      ws = new WebSocket(`wss://${domain}/ws?matchId=${matchId}`, token ? [`bearer-${token}`] : undefined);
+      ws.onmessage = (event) => {
+        if (!mounted) return;
+        try {
+          const msg = JSON.parse(event.data as string) as { type: string; reason?: string };
+          if (msg.type === "player_joined" || msg.type === "player_left") refresh();
+          if (msg.type === "game_started") {
+            leftRef.current = true;
+            router.replace({ pathname: "/(game)/match", params: { matchId } });
+          }
+          if (msg.type === "table_closed" && !leftRef.current) {
+            leftRef.current = true;
+            Alert.alert(
+              "Table closed",
+              msg.reason === "expired"
+                ? "Nobody started this table within 10 minutes, so it closed."
+                : "The host left, so the table closed.",
+            );
+            router.replace({ pathname: "/(game)/lobby" });
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+      ws.onclose = () => {
+        if (!mounted) return;
+        retry = setTimeout(connect, 2500);
+      };
+      ws.onerror = () => {
+        try {
+          ws?.close();
+        } catch {
+          // onclose retries
+        }
+      };
+    }
+    connect();
+    return () => {
+      mounted = false;
+      if (retry) clearTimeout(retry);
+      if (ws) {
+        ws.onclose = null;
+        ws.onmessage = null;
+        try {
+          ws.close();
+        } catch {
+          // already closed
+        }
+      }
+    };
+  }, [matchId]);
   // Fall back to the polled match data when no code was passed in the route
   // (e.g. rematch entries that only carry matchId).
   const displayCode = inviteCode ?? matchData?.match?.inviteCode ?? "";
@@ -75,8 +154,10 @@ export default function WaitingRoomScreen() {
 
   useEffect(() => {
     if (matchStatus === "in_progress") {
+      leftRef.current = true;
       router.replace({ pathname: "/(game)/match", params: { matchId } });
-    } else if (matchStatus === "finished") {
+    } else if (matchStatus === "finished" && !leftRef.current) {
+      leftRef.current = true;
       router.replace({ pathname: "/(game)/lobby" });
     }
   }, [matchStatus, matchId]);
@@ -84,6 +165,7 @@ export default function WaitingRoomScreen() {
   const { mutate: abandonMatchMutate, isPending: isEnding } = useAbandonMatch({
     mutation: {
       onSuccess: () => {
+        leftRef.current = true;
         router.replace({ pathname: "/(game)/lobby" });
       },
       onError: (err) => {
@@ -96,12 +178,14 @@ export default function WaitingRoomScreen() {
   const handleEndMatch = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     Alert.alert(
-      "End Match",
-      "This will end the match for all players. Are you sure?",
+      isOpenTable ? "Close table" : "End Match",
+      isOpenTable
+        ? "This closes the table for everyone sitting at it. Are you sure?"
+        : "This will end the match for all players. Are you sure?",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "End Match",
+          text: isOpenTable ? "Close table" : "End Match",
           style: "destructive",
           onPress: () => {
             if (matchId) abandonMatchMutate({ matchId });
@@ -153,7 +237,12 @@ export default function WaitingRoomScreen() {
   const topInset = Platform.OS === "web" ? 67 : insets.top;
   const bottomInset = Platform.OS === "web" ? 34 : insets.bottom;
 
-  const canStart = isHost && players.length >= 2 && players.length <= 4;
+  const canStart = isHost && players.length >= 2 && players.length <= seats;
+
+  const handleLeaveTable = () => {
+    Haptics.selectionAsync();
+    if (matchId) abandonMatchMutate({ matchId });
+  };
 
   return (
     <View style={styles.container}>
@@ -169,7 +258,7 @@ export default function WaitingRoomScreen() {
         >
           <Ionicons name="chevron-back" size={24} color={Colors.textSecondary} />
         </Pressable>
-        <Text style={styles.headerTitle}>Waiting Room</Text>
+        <Text style={styles.headerTitle}>{isOpenTable ? "Open Table" : "Waiting Room"}</Text>
         <View style={styles.backBtn} />
       </View>
 
@@ -195,7 +284,16 @@ export default function WaitingRoomScreen() {
               </View>
             </LinearGradient>
           </Pressable>
-          <Text style={styles.codeHint}>Share this code with friends</Text>
+          <Text style={styles.codeHint}>
+            {isOpenTable
+              ? "Listed in Open Tables for anyone to join. Friends can also use this code."
+              : "Share this code with friends"}
+          </Text>
+          {isOpenTable && (
+            <Text style={styles.codeHint} testID="open-table-rules">
+              Starts by itself when all {seats} seats are taken. Closes if not started within 10 minutes.
+            </Text>
+          )}
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(200).duration(600)} style={styles.playersSection}>
@@ -203,7 +301,7 @@ export default function WaitingRoomScreen() {
             <Text style={styles.sectionTitle}>Players</Text>
             <View style={styles.playerCount}>
               <Animated.View style={[styles.liveDot, pulseStyle]} />
-              <Text style={styles.playerCountText}>{players.length} / 4</Text>
+              <Text style={styles.playerCountText}>{players.length} / {seats}</Text>
             </View>
           </View>
 
@@ -239,7 +337,7 @@ export default function WaitingRoomScreen() {
                   </Animated.View>
                 );
               })}
-              {players.length < 4 && (
+              {players.length < seats && (
                 <Animated.View
                   entering={FadeInDown.delay(300 + players.length * 80).duration(500)}
                   style={[styles.playerSlot, styles.playerSlotEmpty]}
@@ -249,7 +347,11 @@ export default function WaitingRoomScreen() {
                       <Ionicons name="person-add" size={22} color={Colors.brand} />
                     </View>
                     <Text style={styles.emptySlotText}>
-                      {players.length < 2 ? "Invite a friend to start" : "Room for more"}
+                      {isOpenTable
+                        ? `${seats - players.length} seat${seats - players.length === 1 ? "" : "s"} open`
+                        : players.length < 2
+                        ? "Invite a friend to start"
+                        : "Room for more"}
                     </Text>
                     <Text style={styles.inviteTileCode}>
                       {copied ? "✓ copied" : `tap to copy ${displayCode}`}
@@ -299,8 +401,28 @@ export default function WaitingRoomScreen() {
         ) : (
           <View style={styles.waitingBanner}>
             <ActivityIndicator size="small" color={Colors.brand} />
-            <Text style={styles.waitingBannerText}>Waiting for host to start...</Text>
+            <Text style={styles.waitingBannerText}>
+              {isOpenTable ? "Starts when the table fills, or when the host starts it" : "Waiting for host to start..."}
+            </Text>
           </View>
+        )}
+
+        {!isHost && isOpenTable && (
+          <Pressable
+            onPress={handleLeaveTable}
+            disabled={isEnding}
+            style={({ pressed }) => [styles.endBtn, pressed && { opacity: 0.6 }]}
+            testID="leave-table-button"
+          >
+            {isEnding ? (
+              <ActivityIndicator size="small" color={Colors.textSecondary} />
+            ) : (
+              <>
+                <Ionicons name="exit-outline" size={18} color={Colors.textSecondary} />
+                <Text style={[styles.endBtnText, { color: Colors.textSecondary }]}>Leave table</Text>
+              </>
+            )}
+          </Pressable>
         )}
 
         {isHost && (
@@ -315,7 +437,7 @@ export default function WaitingRoomScreen() {
             ) : (
               <>
                 <Ionicons name="close-circle-outline" size={18} color={Colors.accentRed} />
-                <Text style={styles.endBtnText}>End Match</Text>
+                <Text style={styles.endBtnText}>{isOpenTable ? "Close table" : "End Match"}</Text>
               </>
             )}
           </Pressable>

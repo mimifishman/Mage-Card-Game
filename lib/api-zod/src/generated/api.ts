@@ -136,6 +136,40 @@ export const GetQuickPlayStatusResponse = zod
   );
 
 /**
+ * Oldest first. The Browse tables screen also opens `/ws?lobby=open`, which pushes `open_tables` with the same list whenever it changes.
+ * @summary Open tables waiting for players (Browse tables)
+ */
+export const ListOpenTablesHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const ListOpenTablesResponse = zod.object({
+  tables: zod.array(
+    zod.object({
+      matchId: zod.string(),
+      hostUserId: zod.string(),
+      hostName: zod.string(),
+      seats: zod.number(),
+      playerCount: zod.number(),
+      players: zod.array(
+        zod.object({
+          userId: zod.string(),
+          displayName: zod.string(),
+        }),
+      ),
+      createdAt: zod.date(),
+      waitingMs: zod.number().describe("How long the table has been waiting."),
+      closesInMs: zod
+        .number()
+        .describe("Time left before the table closes unstarted."),
+    }),
+  ),
+});
+
+/**
  * Pairs the caller with the player who has waited longest, creating and starting the match (status matched), or queues them (status searching).
  * @summary Search for a 1v1 opponent
  */
@@ -229,6 +263,9 @@ export const CreateMatchHeader = zod.object({
 });
 
 export const createMatchBodyVsAiDefault = false;
+export const createMatchBodyVisibilityDefault = `private`;
+export const createMatchBodySeatsMin = 2;
+export const createMatchBodySeatsMax = 4;
 
 export const CreateMatchBody = zod.object({
   vsAi: zod
@@ -243,6 +280,48 @@ export const CreateMatchBody = zod.object({
     .describe(
       'Optional bot style for vs-AI matches. \"random\" picks one of the concrete personas per match — rematches roll a fresh persona. When omitted, the server falls back to its legacy per-match persona selection. Ignored for multiplayer matches.',
     ),
+  visibility: zod
+    .enum(["private", "open"])
+    .default(createMatchBodyVisibilityDefault)
+    .describe(
+      'Multiplayer only. \"open\" lists the table in Browse tables so anyone can join without a code; it starts on its own when full.',
+    ),
+  seats: zod
+    .number()
+    .min(createMatchBodySeatsMin)
+    .max(createMatchBodySeatsMax)
+    .optional()
+    .describe("Multiplayer only. Seats at the table; defaults to 4."),
+});
+
+/**
+ * Takes a seat at an open table from Browse tables. If that fills the table, the match starts at once (status in_progress).
+ * @summary Sit down at an open table (no code needed)
+ */
+export const JoinOpenTableParams = zod.object({
+  matchId: zod.coerce.string(),
+});
+
+export const JoinOpenTableHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const JoinOpenTableResponse = zod.object({
+  match: zod.object({
+    id: zod.string(),
+    inviteCode: zod.string(),
+    status: zod.enum(["waiting", "in_progress", "finished"]),
+    visibility: zod
+      .enum(["private", "quick", "open"])
+      .optional()
+      .describe(
+        "How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).",
+      ),
+    seats: zod.number().optional(),
+  }),
 });
 
 /**
@@ -264,6 +343,13 @@ export const JoinMatchResponse = zod.object({
     id: zod.string(),
     inviteCode: zod.string(),
     status: zod.enum(["waiting", "in_progress", "finished"]),
+    visibility: zod
+      .enum(["private", "quick", "open"])
+      .optional()
+      .describe(
+        "How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).",
+      ),
+    seats: zod.number().optional(),
   }),
 });
 
@@ -302,11 +388,12 @@ export const GetMatchResponse = zod.object({
       .describe(
         "How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).",
       ),
+    seats: zod.number().optional().describe("Seats at the table (2-4)."),
     endReason: zod
-      .enum(["win", "abandon", "timeout", "disconnect"])
+      .enum(["win", "abandon", "timeout", "disconnect", "host_left", "expired"])
       .nullish()
       .describe(
-        "Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect).",
+        "Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect). Open tables that never started: host_left or expired (nobody started it within 10 minutes).",
       ),
     botPersonaResolved: zod
       .enum(["aggressor", "controller", "economist"])

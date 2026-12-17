@@ -25,6 +25,8 @@ import { withMatchLock } from "../lib/matchLock";
 import { quickPlayQueue } from "../services/quickPlay";
 import { getOrCreateRematch } from "../services/rematch";
 import { disconnectedPlayers } from "../services/disconnects";
+import { closeTable, joinTable, leaveTable, notifyLobbyChanged, startTable } from "../services/openTables";
+import { getMatchByCode, seatsOf, MAX_SEATS } from "../repositories/matchRepository";
 import { RematchOffers, rematchWindowMs } from "../services/rematchOffers";
 
 /** Stranger rematches (public matches): everyone must accept within 15 s. */
@@ -71,14 +73,33 @@ router.get("/mine", async (req: Request, res: Response) => {
 
 router.post("/", async (req: Request, res: Response) => {
   const userId = req.user!.internalUserId;
-  const body = req.body as { vsAi?: unknown; botPersona?: unknown } | undefined;
+  const body = req.body as { vsAi?: unknown; botPersona?: unknown; visibility?: unknown; seats?: unknown } | undefined;
   const vsAi = body?.vsAi === true;
   const rawPersona = body?.botPersona;
 
   try {
     if (!vsAi) {
-      const match = await createMatch(userId);
-      res.status(201).json({ match: { id: match.id, inviteCode: match.inviteCode, status: match.status } });
+      // Open (anyone can join from Browse tables) or private (invite code),
+      // with 2-4 seats. Older apps send neither: private, 4 seats.
+      const visibility = body?.visibility === "open" ? "open" : "private";
+      if (body?.visibility !== undefined && body.visibility !== "open" && body.visibility !== "private") {
+        res.status(400).json({ error: "visibility must be open or private" });
+        return;
+      }
+      let seats: number | undefined;
+      if (body?.seats !== undefined) {
+        if (typeof body.seats !== "number" || !Number.isInteger(body.seats) || body.seats < 2 || body.seats > MAX_SEATS) {
+          res.status(400).json({ error: `seats must be a whole number from 2 to ${MAX_SEATS}` });
+          return;
+        }
+        seats = body.seats;
+      }
+      if (visibility === "open") await quickPlayQueue.leave(userId);
+      const match = await createMatch(userId, { visibility, seats });
+      if (visibility === "open") notifyLobbyChanged();
+      res.status(201).json({
+        match: { id: match.id, inviteCode: match.inviteCode, status: match.status, visibility, seats: seatsOf(match) },
+      });
       return;
     }
 
@@ -124,26 +145,37 @@ router.post("/join", async (req: Request, res: Response) => {
   }
 
   try {
-    const result = await joinMatchByCode(inviteCode.trim(), userId);
+    const found = await getMatchByCode(inviteCode.trim());
+    if (!found) {
+      res.status(400).json({ error: "Match not found" });
+      return;
+    }
+    const result = await joinTable(found.id, userId);
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
     }
-
-    if (!result.isRejoin) {
-      const data = await getMatchWithPlayers(result.match.id);
-      broadcastToMatch(result.match.id, {
-        type: "player_joined",
-        matchId: result.match.id,
-        userId,
-        playerCount: data?.players.length ?? 0,
-      });
-    }
-
-    res.json({ match: { id: result.match.id, inviteCode: result.match.inviteCode, status: result.match.status } });
+    res.json({ match: { id: result.matchId, inviteCode: result.inviteCode, status: result.status } });
   } catch (err) {
     req.log.error({ err }, "Failed to join match");
     res.status(500).json({ error: "Failed to join match" });
+  }
+});
+
+/** Sit down at an open table from the Browse tables list (no code needed). */
+router.post("/:id/join", async (req: Request, res: Response) => {
+  const userId = req.user!.internalUserId;
+  const { id } = req.params as { id: string };
+  try {
+    const result = await joinTable(id, userId, { requireOpen: true });
+    if (!result.ok) {
+      res.status(result.status ?? 400).json({ error: result.error });
+      return;
+    }
+    res.json({ match: { id: result.matchId, inviteCode: result.inviteCode, status: result.status } });
+  } catch (err) {
+    req.log.error({ err }, "Failed to join open table");
+    res.status(500).json({ error: "Failed to join table" });
   }
 });
 
@@ -175,6 +207,7 @@ router.get("/:id", async (req: Request, res: Response) => {
         winnerUserId: data.match.winnerUserId,
         botPersona: data.match.botPersona,
         visibility: data.match.visibility,
+        seats: seatsOf(data.match),
         endReason: data.match.endReason,
         // "random" resolves per match id, so rematches roll a fresh persona;
         // expose the resolved key so the client can show which mage is playing.
@@ -233,7 +266,8 @@ router.post("/:id/start", async (req: Request, res: Response) => {
       return;
     }
 
-    const started = await initializeAndStartMatch(id);
+    // Locked: an open table may be auto-starting as it fills.
+    const started = await startTable(id);
     if (!started.ok) {
       res.status(400).json({ error: started.error });
       return;
@@ -391,6 +425,15 @@ router.post("/:id/abandon", async (req: Request, res: Response) => {
     const member = await isMatchPlayer(id, userId);
     if (!member) {
       res.status(403).json({ error: "You are not a participant in this match" });
+      return;
+    }
+
+    // An open table that hasn't started: the host leaving closes it; a guest
+    // leaving just frees their seat.
+    if (data.match.status === "waiting" && data.match.visibility === "open") {
+      if (data.match.createdBy === userId) await closeTable(id, "host_left");
+      else await leaveTable(id, userId);
+      res.json({ ok: true, winnerUserId: null });
       return;
     }
 

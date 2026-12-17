@@ -6,6 +6,7 @@ import { logger } from "./lib/logger";
 // disconnect forfeits) with the timer and WebSocket modules.
 import { resumeTurnClocks } from "./services/turnClock";
 import "./services/disconnects";
+import { startOpenTableSweeper } from "./services/openTables";
 
 const rawPort = process.env["PORT"];
 
@@ -29,6 +30,7 @@ httpServer.listen(port, () => {
   resumeTurnClocks().catch((err) => {
     logger.error({ err }, "Failed to resume turn clocks");
   });
+  startOpenTableSweeper();
 });
 
 httpServer.on("error", (err) => {

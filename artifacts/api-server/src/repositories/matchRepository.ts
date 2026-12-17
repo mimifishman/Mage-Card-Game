@@ -24,11 +24,26 @@ function generateInviteCode(): string {
   return code;
 }
 
-export async function createMatch(hostUserId: string) {
+/** Most seats a table can have, and the default for older matches. */
+export const MAX_SEATS = 4;
+
+export function seatsOf(match: { seats: number | null }): number {
+  return match.seats ?? MAX_SEATS;
+}
+
+export async function createMatch(
+  hostUserId: string,
+  opts: { visibility?: "private" | "open"; seats?: number } = {},
+) {
   const inviteCode = generateInviteCode();
   const [match] = await db
     .insert(matchesTable)
-    .values({ createdBy: hostUserId, inviteCode })
+    .values({
+      createdBy: hostUserId,
+      inviteCode,
+      visibility: opts.visibility ?? "private",
+      seats: opts.seats ?? null,
+    })
     .returning();
   if (!match) throw new Error("Failed to create match");
 
@@ -41,12 +56,26 @@ export async function createMatch(hostUserId: string) {
   return match;
 }
 
-export async function joinMatchByCode(inviteCode: string, userId: string) {
+export async function getMatchByCode(inviteCode: string) {
   const [match] = await db
     .select()
     .from(matchesTable)
     .where(eq(matchesTable.inviteCode, inviteCode.toUpperCase()));
+  return match ?? null;
+}
 
+export async function joinMatchByCode(inviteCode: string, userId: string) {
+  const match = await getMatchByCode(inviteCode);
+  if (!match) return { ok: false as const, error: "Match not found" };
+  return joinWaitingMatch(match.id, userId);
+}
+
+/**
+ * Seats a player in a waiting match (or reports a rejoin). Callers serialize
+ * per match (services/openTables.ts) so two joiners can't take the last seat.
+ */
+export async function joinWaitingMatch(matchId: string, userId: string) {
+  const [match] = await db.select().from(matchesTable).where(eq(matchesTable.id, matchId));
   if (!match) return { ok: false as const, error: "Match not found" };
 
   const players = await db
@@ -65,15 +94,80 @@ export async function joinMatchByCode(inviteCode: string, userId: string) {
 
   if (alreadyJoined) return { ok: true as const, match, isRejoin: true };
 
-  if (players.length >= 4) return { ok: false as const, error: "Match is full" };
+  if (players.length >= seatsOf(match)) return { ok: false as const, error: "Match is full" };
 
+  // Seats can free up (a player leaving an open table), so take the next
+  // number after the highest rather than the count.
+  const nextOrder = players.reduce((max, p) => Math.max(max, p.turnOrder), -1) + 1;
   await db.insert(matchPlayersTable).values({
     matchId: match.id,
     userId,
-    turnOrder: players.length,
+    turnOrder: nextOrder,
   });
 
-  return { ok: true as const, match, isRejoin: false };
+  return { ok: true as const, match, isRejoin: false, playerCount: players.length + 1 };
+}
+
+/** Frees a player's seat at a table that hasn't started. */
+export async function removePlayerFromWaitingMatch(matchId: string, userId: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [match] = await tx
+      .select({ status: matchesTable.status })
+      .from(matchesTable)
+      .where(eq(matchesTable.id, matchId))
+      .for("update");
+    if (!match || match.status !== "waiting") return false;
+    const removed = await tx
+      .delete(matchPlayersTable)
+      .where(and(eq(matchPlayersTable.matchId, matchId), eq(matchPlayersTable.userId, userId)))
+      .returning({ id: matchPlayersTable.id });
+    return removed.length > 0;
+  });
+}
+
+export interface OpenTable {
+  matchId: string;
+  hostUserId: string;
+  hostName: string;
+  seats: number;
+  playerCount: number;
+  players: { userId: string; displayName: string }[];
+  createdAt: string;
+}
+
+/** Open tables still waiting for players, oldest first. */
+export async function listOpenTables(): Promise<OpenTable[]> {
+  const rows = await db
+    .select()
+    .from(matchesTable)
+    .where(and(eq(matchesTable.status, "waiting"), eq(matchesTable.visibility, "open")))
+    .orderBy(matchesTable.createdAt);
+  if (rows.length === 0) return [];
+  const playerRows = await db
+    .select({
+      matchId: matchPlayersTable.matchId,
+      userId: matchPlayersTable.userId,
+      turnOrder: matchPlayersTable.turnOrder,
+      displayName: usersTable.displayName,
+    })
+    .from(matchPlayersTable)
+    .innerJoin(usersTable, eq(matchPlayersTable.userId, usersTable.id))
+    .where(inArray(matchPlayersTable.matchId, rows.map((r) => r.id)))
+    .orderBy(matchPlayersTable.turnOrder);
+  return rows.map((m) => {
+    const players = playerRows
+      .filter((p) => p.matchId === m.id)
+      .map((p) => ({ userId: p.userId, displayName: p.displayName }));
+    return {
+      matchId: m.id,
+      hostUserId: m.createdBy,
+      hostName: players.find((p) => p.userId === m.createdBy)?.displayName ?? "Host",
+      seats: seatsOf(m),
+      playerCount: players.length,
+      players,
+      createdAt: m.createdAt.toISOString(),
+    };
+  });
 }
 
 export async function getMatchWithPlayers(matchId: string) {
@@ -260,7 +354,14 @@ export async function saveEngineState(matchId: string, engineState: EngineGameSt
  * is left alone, so two racing finish paths can't record results twice.
  * Returns true when this call is the one that finished the match.
  */
-export type MatchEndReason = "win" | "abandon" | "timeout" | "disconnect";
+export type MatchEndReason =
+  | "win"
+  | "abandon"
+  | "timeout"
+  | "disconnect"
+  /** Open table closed before it started: the host left, or nobody came in time. */
+  | "host_left"
+  | "expired";
 
 export async function finishMatch(
   matchId: string,
