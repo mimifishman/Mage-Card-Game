@@ -114,7 +114,7 @@ export default function WaitingRoomScreen() {
                 ? "Nobody started this table within 10 minutes, so it closed."
                 : "The host left, so the table closed.",
             );
-            router.replace({ pathname: "/(game)/lobby" });
+            router.dismissTo("/(game)/lobby");
           }
         } catch {
           // ignore malformed frames
@@ -158,7 +158,7 @@ export default function WaitingRoomScreen() {
       router.replace({ pathname: "/(game)/match", params: { matchId } });
     } else if (matchStatus === "finished" && !leftRef.current) {
       leftRef.current = true;
-      router.replace({ pathname: "/(game)/lobby" });
+      router.dismissTo("/(game)/lobby");
     }
   }, [matchStatus, matchId]);
 
@@ -166,7 +166,7 @@ export default function WaitingRoomScreen() {
     mutation: {
       onSuccess: () => {
         leftRef.current = true;
-        router.replace({ pathname: "/(game)/lobby" });
+        router.dismissTo("/(game)/lobby");
       },
       onError: (err) => {
         const message = (err as { data?: { error?: string } })?.data?.error ?? "Failed to end match";

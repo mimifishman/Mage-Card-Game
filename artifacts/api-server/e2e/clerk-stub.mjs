@@ -6,8 +6,11 @@ export function clerkMiddleware() {
   return (_req, _res, next) => next();
 }
 export function getAuth(req) {
-  const id = req.headers["x-test-user"];
-  return { userId: typeof id === "string" && id ? `test_${id}` : null };
+  let id = req.headers["x-test-user"];
+  // The app's web test build sends its test name as the bearer token.
+  const auth = req.headers["authorization"];
+  if (!id && typeof auth === "string" && auth.startsWith("Bearer ")) id = auth.slice(7);
+  return { userId: typeof id === "string" && id && id !== "null" ? `test_${id}` : null };
 }
 export function createClerkClient() {
   return {
