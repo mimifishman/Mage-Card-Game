@@ -494,8 +494,13 @@ paths:
     post:
       tags: [Matches]
       operationId: rematchMatch
-      summary: Request a rematch (resets match to waiting state)
-      description: Resets the match to waiting state and notifies all players via WebSocket to return to the waiting room.
+      summary: Request (or accept) a rematch
+      description: >-
+        Friend and vs-AI matches: makes (or returns) the rematch room and
+        notifies players via WebSocket. Public matches (Quick Play, open
+        tables): accepts the stranger rematch offer; the first press opens it,
+        and once every remaining player accepts within the window the new
+        match starts at once and matchId is returned.
       parameters:
         - $ref: "#/components/parameters/AuthorizationSessionHeader"
         - $ref: "#/components/parameters/SessionCookie"
@@ -511,13 +516,28 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, matchId]
+                required: [ok]
                 properties:
                   ok:
                     type: boolean
                     const: true
                   matchId:
                     type: string
+                    description: The rematch. Absent while a stranger rematch waits for others to accept.
+                  offer:
+                    $ref: "#/components/schemas/RematchOffer"
+        "409":
+          description: Stranger rematch not possible (declined, ran out, or not enough players).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                  offer:
+                    $ref: "#/components/schemas/RematchOffer"
         "400":
           description: Match is not finished.
           content:
@@ -542,6 +562,63 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /matches/{matchId}/rematch/decline:
+    post:
+      tags: [Matches]
+      operationId: declineRematch
+      summary: Decline a stranger rematch
+      description: >-
+        Public matches only: says no to the rematch (also sent when leaving
+        the results screen), which ends the offer for everyone.
+      parameters:
+        - $ref: "#/components/parameters/AuthorizationSessionHeader"
+        - $ref: "#/components/parameters/SessionCookie"
+        - name: matchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Declined.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                  offer:
+                    allOf:
+                      - $ref: "#/components/schemas/RematchOffer"
+                    nullable: true
+  /matches/{matchId}/rematch-offer:
+    get:
+      tags: [Matches]
+      operationId: getRematchOffer
+      summary: Current stranger rematch offer for a finished public match
+      parameters:
+        - $ref: "#/components/parameters/AuthorizationSessionHeader"
+        - $ref: "#/components/parameters/SessionCookie"
+        - name: matchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The offer, or null when nobody has asked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offer]
+                properties:
+                  offer:
+                    allOf:
+                      - $ref: "#/components/schemas/RematchOffer"
+                    nullable: true
   /matches/{matchId}/abandon:
     post:
       tags: [Matches]
@@ -1288,6 +1365,32 @@ components:
           description: Consecutive timeouts per player id.
           additionalProperties:
             type: integer
+    RematchOffer:
+      type: object
+      description: >-
+        A stranger rematch offer. Every player listed must accept before it
+        runs out; then the new match starts at once.
+      required: [status, playerIds, acceptedUserIds, remainingMs, windowMs]
+      properties:
+        status:
+          type: string
+          enum: [pending, accepted, declined, expired]
+        playerIds:
+          type: array
+          items:
+            type: string
+        acceptedUserIds:
+          type: array
+          items:
+            type: string
+        declinedUserId:
+          type: string
+        remainingMs:
+          type: integer
+        windowMs:
+          type: integer
+        newMatchId:
+          type: string
     DisconnectedPlayer:
       type: object
       required: [userId, remainingMs]

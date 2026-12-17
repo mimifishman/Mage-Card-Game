@@ -575,6 +575,29 @@ export interface PlayerGameView {
   turnClock?: TurnClock;
 }
 
+export type RematchOfferStatus =
+  (typeof RematchOfferStatus)[keyof typeof RematchOfferStatus];
+
+export const RematchOfferStatus = {
+  pending: "pending",
+  accepted: "accepted",
+  declined: "declined",
+  expired: "expired",
+} as const;
+
+/**
+ * A stranger rematch offer. Every player listed must accept before it runs out; then the new match starts at once.
+ */
+export interface RematchOffer {
+  status: RematchOfferStatus;
+  playerIds: string[];
+  acceptedUserIds: string[];
+  declinedUserId?: string;
+  remainingMs: number;
+  windowMs: number;
+  newMatchId?: string;
+}
+
 export interface MatchStateResponse {
   state: PlayerGameView;
 }
@@ -606,7 +629,23 @@ export type HandleBrowserLoginCallbackParams = {
 
 export type RematchMatch200 = {
   ok: true;
-  matchId: string;
+  /** The rematch. Absent while a stranger rematch waits for others to accept. */
+  matchId?: string;
+  offer?: RematchOffer;
+};
+
+export type RematchMatch409 = {
+  error: string;
+  offer?: RematchOffer;
+};
+
+export type DeclineRematch200 = {
+  ok: boolean;
+  offer?: RematchOffer | null;
+};
+
+export type GetRematchOffer200 = {
+  offer: RematchOffer | null;
 };
 
 export type AbandonMatch200 = {

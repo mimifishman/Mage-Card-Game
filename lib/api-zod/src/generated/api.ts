@@ -802,8 +802,8 @@ export const SubmitGameActionResponse = zod.object({
 });
 
 /**
- * Resets the match to waiting state and notifies all players via WebSocket to return to the waiting room.
- * @summary Request a rematch (resets match to waiting state)
+ * Friend and vs-AI matches: makes (or returns) the rematch room and notifies players via WebSocket. Public matches (Quick Play, open tables): accepts the stranger rematch offer; the first press opens it, and once every remaining player accepts within the window the new match starts at once and matchId is returned.
+ * @summary Request (or accept) a rematch
  */
 export const RematchMatchParams = zod.object({
   matchId: zod.coerce.string(),
@@ -818,7 +818,90 @@ export const RematchMatchHeader = zod.object({
 
 export const RematchMatchResponse = zod.object({
   ok: zod.boolean(),
-  matchId: zod.string(),
+  matchId: zod
+    .string()
+    .optional()
+    .describe(
+      "The rematch. Absent while a stranger rematch waits for others to accept.",
+    ),
+  offer: zod
+    .object({
+      status: zod.enum(["pending", "accepted", "declined", "expired"]),
+      playerIds: zod.array(zod.string()),
+      acceptedUserIds: zod.array(zod.string()),
+      declinedUserId: zod.string().optional(),
+      remainingMs: zod.number(),
+      windowMs: zod.number(),
+      newMatchId: zod.string().optional(),
+    })
+    .optional()
+    .describe(
+      "A stranger rematch offer. Every player listed must accept before it runs out; then the new match starts at once.",
+    ),
+});
+
+/**
+ * Public matches only: says no to the rematch (also sent when leaving the results screen), which ends the offer for everyone.
+ * @summary Decline a stranger rematch
+ */
+export const DeclineRematchParams = zod.object({
+  matchId: zod.coerce.string(),
+});
+
+export const DeclineRematchHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const DeclineRematchResponse = zod.object({
+  ok: zod.boolean(),
+  offer: zod
+    .object({
+      status: zod.enum(["pending", "accepted", "declined", "expired"]),
+      playerIds: zod.array(zod.string()),
+      acceptedUserIds: zod.array(zod.string()),
+      declinedUserId: zod.string().optional(),
+      remainingMs: zod.number(),
+      windowMs: zod.number(),
+      newMatchId: zod.string().optional(),
+    })
+    .describe(
+      "A stranger rematch offer. Every player listed must accept before it runs out; then the new match starts at once.",
+    )
+    .nullish(),
+});
+
+/**
+ * @summary Current stranger rematch offer for a finished public match
+ */
+export const GetRematchOfferParams = zod.object({
+  matchId: zod.coerce.string(),
+});
+
+export const GetRematchOfferHeader = zod.object({
+  Authorization: zod
+    .string()
+    .optional()
+    .describe("Bearer session token for mobile clients."),
+});
+
+export const GetRematchOfferResponse = zod.object({
+  offer: zod
+    .object({
+      status: zod.enum(["pending", "accepted", "declined", "expired"]),
+      playerIds: zod.array(zod.string()),
+      acceptedUserIds: zod.array(zod.string()),
+      declinedUserId: zod.string().optional(),
+      remainingMs: zod.number(),
+      windowMs: zod.number(),
+      newMatchId: zod.string().optional(),
+    })
+    .describe(
+      "A stranger rematch offer. Every player listed must accept before it runs out; then the new match starts at once.",
+    )
+    .nullable(),
 });
 
 /**

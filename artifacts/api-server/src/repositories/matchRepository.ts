@@ -333,12 +333,17 @@ export async function writeMatchResults(
   }
 }
 
-export async function createRematch(matchId: string): Promise<string> {
-  const players = await db
+/**
+ * Makes a new waiting match with the same players (or just `onlyUserIds`,
+ * e.g. without someone who forfeited), the same bot persona and visibility.
+ */
+export async function createRematch(matchId: string, onlyUserIds?: string[]): Promise<string> {
+  const allPlayers = await db
     .select({ userId: matchPlayersTable.userId, turnOrder: matchPlayersTable.turnOrder })
     .from(matchPlayersTable)
     .where(eq(matchPlayersTable.matchId, matchId))
     .orderBy(matchPlayersTable.turnOrder);
+  const players = onlyUserIds ? allPlayers.filter((p) => onlyUserIds.includes(p.userId)) : allPlayers;
 
   if (players.length === 0) throw new Error("No players found for match");
 
@@ -364,10 +369,10 @@ export async function createRematch(matchId: string): Promise<string> {
   if (!newMatch) throw new Error("Failed to create rematch");
 
   await db.insert(matchPlayersTable).values(
-    players.map((p) => ({
+    players.map((p, i) => ({
       matchId: newMatch.id,
       userId: p.userId,
-      turnOrder: p.turnOrder,
+      turnOrder: i,
     })),
   );
 
