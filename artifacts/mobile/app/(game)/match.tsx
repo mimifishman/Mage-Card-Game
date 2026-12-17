@@ -20,6 +20,7 @@ import {
   useGetMatch,
   useSubmitGameAction,
   useAbandonMatch,
+  abandonMatch,
   getGetMatchStateQueryKey,
   getGetMatchQueryKey,
 } from "@workspace/api-client-react";
@@ -46,6 +47,8 @@ import BlockPanel from "@/components/game/BlockPanel";
 import DuelStage from "@/components/game/DuelStage";
 import DamageOrderModal from "@/components/game/DamageOrderModal";
 import ToastHost from "@/components/game/ToastHost";
+import { QuickPlayInviteBanner } from "@/components/QuickPlayInviteBanner";
+import { usePlayersSearching } from "@/lib/usePlayersSearching";
 import type { Toast } from "@/components/game/ToastHost";
 import CardView from "@/components/game/CardView";
 import {
@@ -1360,6 +1363,50 @@ export default function MatchScreen() {
       },
     },
   });
+
+  // vs-AI only: while a real player is searching Quick Play, offer to leave
+  // this AI game and join them. In-app only (no push). Leaving an AI game
+  // ends it with no winner, like any other abandon.
+  const [quickInviteDismissed, setQuickInviteDismissed] = useState(false);
+  const [joiningQuickPlay, setJoiningQuickPlay] = useState(false);
+  const playersSearching = usePlayersSearching(
+    !!botPlayerId &&
+      matchData?.match?.status === "in_progress" &&
+      !gameOverReveal &&
+      !quickInviteDismissed &&
+      !joiningQuickPlay,
+    10000,
+  );
+
+  const handleJoinQuickPlay = useCallback(() => {
+    if (!matchId) return;
+    Alert.alert(
+      "Join a real player?",
+      "Leave this AI game and join Quick Play? The AI game ends with no winner.",
+      [
+        { text: "Keep playing", style: "cancel" },
+        {
+          text: "Join",
+          onPress: async () => {
+            setJoiningQuickPlay(true);
+            // Stop the abandon's game_over from sending us to the results screen.
+            revealShownRef.current = true;
+            hasNavigatedRef.current = true;
+            try {
+              await abandonMatch(matchId);
+            } catch {
+              revealShownRef.current = false;
+              hasNavigatedRef.current = false;
+              setJoiningQuickPlay(false);
+              showToast("Couldn't leave the AI game, please try again", "error");
+              return;
+            }
+            router.replace("/(game)/quick-play");
+          },
+        },
+      ],
+    );
+  }, [matchId, router, showToast]);
 
   const handleAbandon = useCallback(() => {
     setShowMenu(false);
@@ -2879,12 +2926,29 @@ export default function MatchScreen() {
         );
       })()}
 
+      {playersSearching > 0 && (
+        <View style={[styles.quickInviteWrap, { top: topInset + 52 }]} pointerEvents="box-none">
+          <QuickPlayInviteBanner
+            count={playersSearching}
+            onJoin={handleJoinQuickPlay}
+            onDismiss={() => setQuickInviteDismissed(true)}
+            testID="match-quick-play-invite"
+          />
+        </View>
+      )}
+
       <ToastHost toasts={toasts} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  quickInviteWrap: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    zIndex: 40,
+  },
   revealOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(0,0,0,0.6)",

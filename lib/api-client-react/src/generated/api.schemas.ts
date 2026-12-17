@@ -91,6 +91,8 @@ export interface QuickPlayStatus {
   status: QuickPlayStatusStatus;
   queuedAt?: string;
   matchId?: string;
+  /** How many other players are searching right now (GET only). A count only, never who. The app shows a "Join" banner when it is above 0. */
+  playersSearching?: number;
 }
 
 export interface MyMatchesResponse {

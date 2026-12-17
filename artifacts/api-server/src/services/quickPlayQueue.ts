@@ -14,10 +14,18 @@
  * Database and WebSocket calls are injected so this can be unit tested.
  */
 
-export type QuickPlayStatus =
+export type QuickPlayStatus = (
   | { status: "idle" }
   | { status: "searching"; queuedAt: string }
-  | { status: "matched"; matchId: string };
+  | { status: "matched"; matchId: string }
+) & {
+  /**
+   * How many OTHER players are searching right now (status() only). The app
+   * shows "a player is looking for a match - Join" when it is above 0. A
+   * count only: never who is searching.
+   */
+  playersSearching?: number;
+};
 
 export interface QuickPlayDeps {
   /** Creates and starts a 1v1 match; returns its id. `first` waited longer. */
@@ -124,16 +132,23 @@ export class QuickPlayQueue {
   status(userId: string): Promise<QuickPlayStatus> {
     return this.locked(() => {
       const now = this.now();
+      const playersSearching = this.queue.filter(
+        (e) => e.userId !== userId && this.isPresent(e, now),
+      ).length;
       const recent = this.matched.get(userId);
       if (recent && now - recent.at < MATCHED_MEMORY_MS) {
-        return { status: "matched" as const, matchId: recent.matchId };
+        return { status: "matched" as const, matchId: recent.matchId, playersSearching };
       }
       const entry = this.queue.find((e) => e.userId === userId);
       if (entry) {
         entry.lastSeen = now;
-        return { status: "searching" as const, queuedAt: new Date(entry.queuedAt).toISOString() };
+        return {
+          status: "searching" as const,
+          queuedAt: new Date(entry.queuedAt).toISOString(),
+          playersSearching,
+        };
       }
-      return { status: "idle" as const };
+      return { status: "idle" as const, playersSearching };
     });
   }
 
@@ -169,10 +184,12 @@ export class QuickPlayQueue {
     return this.queue.length;
   }
 
+  private isPresent(e: QueueEntry, now: number): boolean {
+    return this.deps.isWatching(e.userId) || now - e.lastSeen < STALE_ENTRY_MS;
+  }
+
   private prune(now: number): void {
-    this.queue = this.queue.filter(
-      (e) => this.deps.isWatching(e.userId) || now - e.lastSeen < STALE_ENTRY_MS,
-    );
+    this.queue = this.queue.filter((e) => this.isPresent(e, now));
     for (const [userId, m] of this.matched) {
       if (now - m.at >= MATCHED_MEMORY_MS) this.matched.delete(userId);
     }

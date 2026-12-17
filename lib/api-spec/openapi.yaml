@@ -751,6 +751,11 @@ components:
           format: date-time
         matchId:
           type: string
+        playersSearching:
+          type: integer
+          description: >-
+            How many other players are searching right now (GET only). A count
+            only, never who. The app shows a "Join" banner when it is above 0.
     MyMatchesResponse:
       type: object
       required: [matches]

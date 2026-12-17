@@ -124,6 +124,12 @@ export const GetQuickPlayStatusResponse = zod
     status: zod.enum(["idle", "searching", "matched"]),
     queuedAt: zod.date().optional(),
     matchId: zod.string().optional(),
+    playersSearching: zod
+      .number()
+      .optional()
+      .describe(
+        'How many other players are searching right now (GET only). A count only, never who. The app shows a \"Join\" banner when it is above 0.',
+      ),
   })
   .describe(
     "The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.",
@@ -145,6 +151,12 @@ export const JoinQuickPlayResponse = zod
     status: zod.enum(["idle", "searching", "matched"]),
     queuedAt: zod.date().optional(),
     matchId: zod.string().optional(),
+    playersSearching: zod
+      .number()
+      .optional()
+      .describe(
+        'How many other players are searching right now (GET only). A count only, never who. The app shows a \"Join\" banner when it is above 0.',
+      ),
   })
   .describe(
     "The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.",
@@ -166,6 +178,12 @@ export const LeaveQuickPlayResponse = zod
     status: zod.enum(["idle", "searching", "matched"]),
     queuedAt: zod.date().optional(),
     matchId: zod.string().optional(),
+    playersSearching: zod
+      .number()
+      .optional()
+      .describe(
+        'How many other players are searching right now (GET only). A count only, never who. The app shows a \"Join\" banner when it is above 0.',
+      ),
   })
   .describe(
     "The caller's Quick Play state. searching carries queuedAt (when the search began); matched carries the new match's id.",
