@@ -1,3 +1,4 @@
+import { forfeitPlayer } from "../services/forfeit";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { requireAuth } from "../middlewares/authMiddleware";
 import {
@@ -437,7 +438,23 @@ router.post("/:id/abandon", async (req: Request, res: Response) => {
       return;
     }
 
-    // Every match type ends with no winner when a player leaves. The leaver's
+    // A public game in progress: leaving is a forfeit. With 3+ still playing
+    // the leaver drops out and the others play on, like a timeout; a 1v1 ends
+    // with no winner, as below.
+    if (data.match.status === "in_progress" && data.match.visibility !== "private") {
+      const me = data.players.find((p) => p.userId === userId);
+      if (me?.result) {
+        // Already out (forfeited earlier); nothing more to do.
+        res.json({ ok: true, winnerUserId: null });
+        return;
+      }
+      if (await forfeitPlayer(id, userId, "abandon")) {
+        res.json({ ok: true, winnerUserId: null });
+        return;
+      }
+    }
+
+    // Every other match ends with no winner when a player leaves. The leaver's
     // record shows a forfeit if the match had started; others get no result.
     const winnerUserId: string | null = null;
 

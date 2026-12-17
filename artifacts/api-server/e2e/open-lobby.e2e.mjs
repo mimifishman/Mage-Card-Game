@@ -209,6 +209,44 @@ await runScenarios("Phase 2: open lobby", [
     },
   ],
   [
+    "Leaving a 3-player public game drops just the leaver; the last two leaving ends it with no winner",
+    async () => {
+      const [h, g1, g2] = await players("LvH", "LvG1", "LvG2");
+      const m = await host(h, 3);
+      await g1.api("POST", `/matches/${m.id}/join`);
+      await g2.api("POST", `/matches/${m.id}/join`);
+      const wh = await h.joinMatch(m.id);
+      const w1 = await g1.joinMatch(m.id);
+      const w2 = await g2.joinMatch(m.id);
+
+      const r = await g2.api("POST", `/matches/${m.id}/abandon`);
+      check(r.status === 200, "leave accepted", r.body);
+      const go = await w2.waitFor((f) => f.type === "game_over", 2000, "game_over (leaver)");
+      check(go.reason === "abandon" && go.forfeitUserId === g2.id && go.winnerUserId === null, "leaver goes to results as a forfeit", go);
+      const pf = await wh.waitFor((f) => f.type === "player_forfeited", 2000, "player_forfeited (host)");
+      check(pf.userId === g2.id && pf.reason === "abandon", "others are told who left", pf);
+      await w1.waitFor((f) => f.type === "state_update" && f.state.players[g2.id]?.isEliminated, 2000, "state shows leaver out");
+      let row = await matchRow(m.id);
+      check(row.status === "in_progress", "the game plays on for the other two", row);
+      const res1 = await db.query("select user_id, result from match_players where match_id = $1", [m.id]);
+      const byId = Object.fromEntries(res1.rows.map((x) => [x.user_id, x.result]));
+      check(byId[g2.id] === "forfeit" && !byId[h.id] && !byId[g1.id], "only the leaver has a result so far", byId);
+      const again = await g2.api("POST", `/matches/${m.id}/abandon`);
+      check(again.status === 200 && (await matchRow(m.id)).status === "in_progress", "leaving twice changes nothing");
+      const mine = await g2.api("GET", "/matches/mine");
+      check(!JSON.stringify(mine.body).includes(m.id) || !(mine.body.matches ?? []).some((x) => x.matchId === m.id && x.status === "in_progress"), "the game is gone from the leaver's lobby");
+
+      await g1.api("POST", `/matches/${m.id}/abandon`);
+      const end = await wh.waitFor((f) => f.type === "game_over", 2000, "game_over (host)");
+      check(end.winnerUserId === null && end.reason === "abandon", "down to two, leaving ends it with no winner", end);
+      row = await matchRow(m.id);
+      check(row.status === "finished" && row.winner_user_id === null && row.end_reason === "abandon", "finished, no winner, reason abandon", row);
+      await h.closeAll();
+      await g1.closeAll();
+      await g2.closeAll();
+    },
+  ],
+  [
     "Tables nobody starts close after the time limit",
     async () => {
       await stopServer();

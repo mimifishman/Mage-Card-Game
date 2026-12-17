@@ -502,7 +502,12 @@ export default function MatchScreen() {
             return rest;
           });
           if (!mine) {
-            const why = msg.reason === "timeout" ? "ran out of time twice" : "didn't reconnect in time";
+            const why =
+              msg.reason === "timeout"
+                ? "ran out of time twice"
+                : msg.reason === "abandon"
+                ? "left the game"
+                : "didn't reconnect in time";
             showToast(`${name} forfeited (${why})`, "info");
             pushEvent(Colors.textMuted, `${name} forfeited — ${why}`);
           }
@@ -1462,6 +1467,7 @@ export default function MatchScreen() {
     mutation: {
       onSuccess: () => {
         // Abandon has no winner — exit straight to results, no reveal.
+        if (user?.id) endInfoRef.current ??= { reason: "abandon", forfeitUserId: user.id };
         beginGameOver(null);
       },
       onError: () => {
@@ -1514,15 +1520,25 @@ export default function MatchScreen() {
     );
   }, [matchId, router, showToast]);
 
+  // Public game with 3+ still playing: leaving drops just you out (a
+  // forfeit) and the others play on. Otherwise leaving ends it for everyone.
+  const standingCount = gameState
+    ? Object.values(gameState.players ?? {}).filter((p) => !p?.isEliminated).length
+    : 0;
+  const leaveDropsOut =
+    !!matchData?.match?.visibility && matchData.match.visibility !== "private" && standingCount >= 3;
+
   const handleAbandon = useCallback(() => {
     setShowMenu(false);
     Alert.alert(
-      "End Game",
-      "This will end the match for all players. Are you sure?",
+      leaveDropsOut ? "Leave Game" : "End Game",
+      leaveDropsOut
+        ? "You'll forfeit and the others keep playing. Are you sure?"
+        : "This will end the match for all players. Are you sure?",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "End Game",
+          text: leaveDropsOut ? "Leave" : "End Game",
           style: "destructive",
           onPress: () => {
             if (matchId) abandonMatchMutate({ matchId });
@@ -1530,7 +1546,7 @@ export default function MatchScreen() {
         },
       ],
     );
-  }, [matchId, abandonMatchMutate]);
+  }, [matchId, abandonMatchMutate, leaveDropsOut]);
 
   const { mutate: submitAction, isPending: isSubmitting, reset: resetSubmit } = useSubmitGameAction({
     mutation: {
@@ -2419,7 +2435,7 @@ export default function MatchScreen() {
             style={({ pressed }) => [styles.menuItem, pressed && { opacity: 0.7 }]}
           >
             <Ionicons name="flag" size={16} color={Colors.accentRed} />
-            <Text style={styles.menuItemDanger}>End game for everyone</Text>
+            <Text style={styles.menuItemDanger}>{leaveDropsOut ? "Leave game" : "End game for everyone"}</Text>
           </Pressable>
         </View>
       )}
