@@ -126,7 +126,12 @@ export default function GameOverScreen() {
   const applyOffer = (next: RematchOffer | null | undefined) => {
     if (!next || hasNavigatedRef.current) return;
     setOffer(next);
-    if (next.status === "pending") setOfferDeadline(Date.now() + next.remainingMs);
+    // A late poll answer can carry an older remainingMs: the deadline only
+    // ever moves earlier, so the countdown never jumps back up.
+    if (next.status === "pending") {
+      const deadline = Date.now() + next.remainingMs;
+      setOfferDeadline((prev) => (prev ? Math.min(prev, deadline) : deadline));
+    }
     if (next.status === "accepted" && next.newMatchId) {
       goToMatch(next.newMatchId);
       return;
@@ -137,7 +142,7 @@ export default function GameOverScreen() {
       setTimeout(() => {
         if (hasNavigatedRef.current) return;
         hasNavigatedRef.current = true;
-        router.replace("/(game)/lobby");
+        router.dismissTo("/(game)/lobby");
       }, 2500);
     }
   };
@@ -161,7 +166,7 @@ export default function GameOverScreen() {
       declineRematch(matchId).catch(() => {});
     }
     hasNavigatedRef.current = true;
-    router.replace("/(game)/lobby");
+    router.dismissTo("/(game)/lobby");
   };
 
   const { data: myMatchesData } = useGetMyMatches({
@@ -336,7 +341,17 @@ export default function GameOverScreen() {
   // match isn't finished), or once a stranger rematch is off.
   const matchStillGoing = !!matchData?.match && matchData.match.status !== "finished";
   const offerClosed = offer?.status === "expired" || offer?.status === "declined";
-  const canRematch = !matchStillGoing && !offerClosed && !(isPublic && iAccepted);
+  // A stranger rematch is only for the players who didn't forfeit, and needs
+  // two of them: after a 1v1 forfeit there is nobody left to rematch.
+  const forfeitIds = new Set(
+    [forfeiterId, ...(matchData?.players ?? []).filter((p) => p.result === "forfeit").map((p) => p.userId)].filter(
+      Boolean,
+    ) as string[],
+  );
+  const stayers = mergedPlayers.filter((p) => !forfeitIds.has(p.userId));
+  const publicRematchPossible = !isPublic || (stayers.length >= 2 && !forfeitIds.has(user?.id ?? ""));
+  const canRematch =
+    !matchStillGoing && !offerClosed && !(isPublic && iAccepted) && publicRematchPossible;
 
   return (
     <View style={styles.container}>
