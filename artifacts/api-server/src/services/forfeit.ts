@@ -13,12 +13,12 @@ import { withMatchLock } from "../lib/matchLock";
 import { logger } from "../lib/logger";
 import { armTurnClock } from "./turnClockTimers";
 
-/** Why a player was forfeited by the server (not by tapping Leave). */
-export type ForfeitReason = "timeout" | "disconnect";
+/** Why a player forfeited: out of time, gone too long, or tapped Leave. */
+export type ForfeitReason = "timeout" | "disconnect" | "abandon";
 
 /**
- * Forfeits a player who ran out of turn time twice in a row or stayed
- * disconnected too long.
+ * Forfeits a player who ran out of turn time twice in a row, stayed
+ * disconnected too long, or left a public game.
  *
  * - If that leaves one player standing (any 1v1), the match ends with NO
  *   winner, the same as tapping Leave: the forfeiter's record shows a

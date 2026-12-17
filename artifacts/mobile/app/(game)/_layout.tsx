@@ -12,6 +12,7 @@ export default function GameLayout() {
     >
       <Stack.Screen name="lobby" />
       <Stack.Screen name="quick-play" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="browse-tables" />
       <Stack.Screen name="waiting-room" />
       <Stack.Screen name="match" />
       <Stack.Screen name="game-over" />

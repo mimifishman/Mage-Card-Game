@@ -52,6 +52,8 @@ export const matchesTable = pgTable("matches", {
    * in time). Null for matches finished before this column existed.
    */
   endReason: varchar("end_reason", { length: 16 }),
+  /** Seats at the table (2-4), chosen by the host. Null = 4 (older matches). */
+  seats: integer("seats"),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })

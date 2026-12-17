@@ -204,6 +204,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /matchmaking/open:
+    get:
+      tags: [Matchmaking]
+      operationId: listOpenTables
+      summary: Open tables waiting for players (Browse tables)
+      description: >-
+        Oldest first. The Browse tables screen also opens
+        `/ws?lobby=open`, which pushes `open_tables` with the same list
+        whenever it changes.
+      parameters:
+        - $ref: "#/components/parameters/AuthorizationSessionHeader"
+        - $ref: "#/components/parameters/SessionCookie"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tables]
+                properties:
+                  tables:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/OpenTable"
   /matchmaking/quick/join:
     post:
       tags: [Matchmaking]
@@ -315,6 +340,41 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           description: Internal error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /matches/{matchId}/join:
+    post:
+      tags: [Matches]
+      operationId: joinOpenTable
+      summary: Sit down at an open table (no code needed)
+      description: >-
+        Takes a seat at an open table from Browse tables. If that fills the
+        table, the match starts at once (status in_progress).
+      parameters:
+        - $ref: "#/components/parameters/AuthorizationSessionHeader"
+        - $ref: "#/components/parameters/SessionCookie"
+        - name: matchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Seated (or already seated).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateMatchResponse"
+        "404":
+          description: No such open table.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The table is full, started or closed.
           content:
             application/json:
               schema:
@@ -852,6 +912,10 @@ components:
         status:
           type: string
           enum: [waiting, in_progress, finished]
+        visibility:
+          $ref: "#/components/schemas/MatchVisibility"
+        seats:
+          type: integer
     CreateMatchRequest:
       type: object
       properties:
@@ -870,6 +934,18 @@ components:
             concrete personas per match — rematches roll a fresh persona.
             When omitted, the server falls back to its legacy per-match
             persona selection. Ignored for multiplayer matches.
+        visibility:
+          type: string
+          enum: [private, open]
+          default: private
+          description: >-
+            Multiplayer only. "open" lists the table in Browse tables so anyone
+            can join without a code; it starts on its own when full.
+        seats:
+          type: integer
+          minimum: 2
+          maximum: 4
+          description: Multiplayer only. Seats at the table; defaults to 4.
     CreateMatchResponse:
       type: object
       required: [match]
@@ -940,14 +1016,18 @@ components:
             (multiplayer matches, or legacy hash-based persona selection).
         visibility:
           $ref: "#/components/schemas/MatchVisibility"
+        seats:
+          type: integer
+          description: Seats at the table (2-4).
         endReason:
           type: string
-          enum: [win, abandon, timeout, disconnect]
+          enum: [win, abandon, timeout, disconnect, host_left, expired]
           nullable: true
           description: >-
             Why a finished match ended: a win, a player leaving (abandon),
             running out of turn time twice (timeout) or not reconnecting in
-            time (disconnect).
+            time (disconnect). Open tables that never started: host_left or
+            expired (nobody started it within 10 minutes).
         botPersonaResolved:
           type: string
           enum: [aggressor, controller, economist]
@@ -1365,6 +1445,39 @@ components:
           description: Consecutive timeouts per player id.
           additionalProperties:
             type: integer
+    OpenTable:
+      type: object
+      required: [matchId, hostUserId, hostName, seats, playerCount, players, createdAt, waitingMs, closesInMs]
+      properties:
+        matchId:
+          type: string
+        hostUserId:
+          type: string
+        hostName:
+          type: string
+        seats:
+          type: integer
+        playerCount:
+          type: integer
+        players:
+          type: array
+          items:
+            type: object
+            required: [userId, displayName]
+            properties:
+              userId:
+                type: string
+              displayName:
+                type: string
+        createdAt:
+          type: string
+          format: date-time
+        waitingMs:
+          type: integer
+          description: How long the table has been waiting.
+        closesInMs:
+          type: integer
+          description: Time left before the table closes unstarted.
     RematchOffer:
       type: object
       description: >-

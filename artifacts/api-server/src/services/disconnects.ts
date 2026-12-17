@@ -1,6 +1,6 @@
 import { getMatchWithPlayers, loadEngineState } from "../repositories/matchRepository";
 import { isBotProviderId } from "../repositories/botRepository";
-import { broadcastToMatch, getConnectedUserIds, setMatchPresenceListener } from "../ws/manager";
+import { broadcastToMatch, getConnectedUserIds, addMatchPresenceListener } from "../ws/manager";
 import { onMatchFinished } from "../lib/matchEvents";
 import { logger } from "../lib/logger";
 import { forfeitPlayer } from "./forfeit";
@@ -85,7 +85,7 @@ function clearMatch(matchId: string): void {
   }
 }
 
-setMatchPresenceListener({
+addMatchPresenceListener({
   joined: playerJoined,
   left(matchId, userId) {
     playerLeft(matchId, userId).catch((err) => {
