@@ -1,0 +1,15 @@
+--- a/ios/Unsafe/RCTPackagerConnection+EXDevLauncherPackagerConnectionInterceptor.m
++++ b/ios/Unsafe/RCTPackagerConnection+EXDevLauncherPackagerConnectionInterceptor.m
+@@ -18,7 +18,11 @@
+ {
+   NSURLComponents *const components = [NSURLComponents new];
+   components.host = [url host];
+-  components.scheme = @"http";
++  // Keep the bundle URL's scheme. A dev server behind HTTPS (e.g. a Replit dev
++  // URL) only accepts wss:// on 443; plain http:// falls back to port 80, gets a
++  // 301 redirect, and RCTReconnectingWebSocket then retries in a growing loop
++  // that floods the device with connections.
++  components.scheme = [[[url scheme] lowercaseString] isEqualToString:@"https"] ? @"https" : @"http";
+   components.port =  [url port];
+   components.path = @"/message";
+   components.queryItems = @[[NSURLQueryItem queryItemWithName:@"role" value:@"ios"]];
