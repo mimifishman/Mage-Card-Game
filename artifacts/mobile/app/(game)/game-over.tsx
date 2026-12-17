@@ -15,6 +15,7 @@ import Animated, {
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth as useClerkAuth } from "@clerk/clerk-expo";
 import { useAuth } from "@/lib/auth";
+import { forfeitLine } from "@/lib/turnClock";
 import {
   useGetMatch,
   getGetMatchQueryKey,
@@ -36,11 +37,16 @@ export default function GameOverScreen() {
     winnerUserId,
     players: playersParam,
     rematchMatchId,
+    endReason: endReasonParam,
+    forfeitUserId: forfeitUserIdParam,
   } = useLocalSearchParams<{
     matchId: string;
     winnerUserId: string;
     players: string;
     rematchMatchId?: string;
+    /** timeout | disconnect, from the game_over frame (public matches). */
+    endReason?: string;
+    forfeitUserId?: string;
   }>();
   const { user } = useAuth();
   const { getToken } = useClerkAuth();
@@ -209,6 +215,18 @@ export default function GameOverScreen() {
   const didWin = !noWinner && winnerId === user?.id;
   const winnerName = winnerId ? (displayNames[winnerId] ?? winnerId.slice(0, 8)) : null;
 
+  // Why a no-winner match ended (a forfeit for time or disconnect, or a
+  // player leaving). The game_over frame says it first; the match record
+  // backs it up after a reload.
+  const endReason = endReasonParam || matchData?.match?.endReason || null;
+  const forfeiterId =
+    forfeitUserIdParam ||
+    (matchData?.players ?? []).find((p) => p.result === "forfeit")?.userId ||
+    null;
+  const endLine = noWinner
+    ? forfeitLine(endReason, forfeiterId ? (displayNames[forfeiterId] ?? null) : null, forfeiterId === user?.id)
+    : null;
+
   // One musical sting as the screen lands — triumphant or somber. A match
   // that ended with no winner gets no sting. Respects the persisted mute
   // setting inside playGameSfx.
@@ -260,7 +278,9 @@ export default function GameOverScreen() {
 
           <Text style={styles.resultSub}>
             {noWinner
-              ? "The match ended with no winner."
+              ? endLine
+                ? `${endLine} The match ended with no winner.`
+                : "The match ended with no winner."
               : didWin
               ? "You conquered all challengers."
               : `${winnerName} wins the match!`}

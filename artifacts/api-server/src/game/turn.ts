@@ -54,9 +54,18 @@ export function advanceTurn(state: GameState): Result<GameState> {
     return ok({ ...state, phase: "end_turn" });
   }
 
-  const currentIdx = active.indexOf(state.activePlayerId);
-  const nextIdx = (currentIdx + 1) % active.length;
-  const nextPlayerId = active[nextIdx]!;
+  // Walk the full seating order from the current player, so the turn passes
+  // to the next seat even when the current player was just knocked out (an
+  // eliminated or forfeited player is no longer in `active`).
+  const seatIdx = state.turnOrder.indexOf(state.activePlayerId);
+  let nextPlayerId = active[0]!;
+  for (let step = 1; step <= state.turnOrder.length; step++) {
+    const candidate = state.turnOrder[(seatIdx + step) % state.turnOrder.length]!;
+    if (active.includes(candidate)) {
+      nextPlayerId = candidate;
+      break;
+    }
+  }
 
   // Freeze the outgoing player's Vault at the current Mine total so later Mine
   // additions by others don't raise it before their next turn.
@@ -285,6 +294,22 @@ export function applyStateBasedActions(state: GameState): GameState {
   }
 
   return current;
+}
+
+/**
+ * Removes a player who forfeited (ran out of turn time twice, or stayed
+ * disconnected) from a game that continues without them: 3-4 player games
+ * play on. Their Royals go to the Abyss like any elimination, and if they
+ * held priority the game unwinds to whoever is next. Two-player games end
+ * instead of calling this (see services/forfeit.ts).
+ */
+export function forfeitPlayer(state: GameState, playerId: string): GameState {
+  const player = state.players[playerId];
+  if (!player || player.isEliminated) return state;
+  return applyStateBasedActions({
+    ...state,
+    players: { ...state.players, [playerId]: { ...player, life: 0 } },
+  });
 }
 
 export function getWinner(state: GameState): string | null {

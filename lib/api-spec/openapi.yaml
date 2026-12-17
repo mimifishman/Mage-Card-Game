@@ -826,6 +826,13 @@ components:
         isBot:
           type: boolean
           description: True when this seat is occupied by the AI opponent.
+        result:
+          type: string
+          enum: [win, loss, forfeit, no_result]
+          nullable: true
+          description: >-
+            The player's result once decided. A forfeit can be decided while a
+            3-4 player game plays on.
     MatchDetails:
       type: object
       required: [id, status, inviteCode, createdBy, turnNumber]
@@ -856,6 +863,14 @@ components:
             (multiplayer matches, or legacy hash-based persona selection).
         visibility:
           $ref: "#/components/schemas/MatchVisibility"
+        endReason:
+          type: string
+          enum: [win, abandon, timeout, disconnect]
+          nullable: true
+          description: >-
+            Why a finished match ended: a win, a player leaving (abandon),
+            running out of turn time twice (timeout) or not reconnecting in
+            time (disconnect).
         botPersonaResolved:
           type: string
           enum: [aggressor, controller, economist]
@@ -882,6 +897,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MatchPlayer"
+        disconnectedPlayers:
+          type: array
+          description: >-
+            Public matches: players whose connection dropped, with the time
+            they have left to come back before they forfeit.
+          items:
+            $ref: "#/components/schemas/DisconnectedPlayer"
     StartMatchResponse:
       type: object
       required: [matchId, status]
@@ -1236,6 +1258,45 @@ components:
             type: array
             items:
               type: string
+        turnClock:
+          $ref: "#/components/schemas/TurnClock"
+    TurnClock:
+      type: object
+      description: >-
+        Turn clock for public matches (Quick Play, open tables); absent in
+        friend and vs-AI matches. The player holding priority must act before
+        it runs out, or the server ends their turn (or passes for them) and
+        counts a miss. Two misses in a row forfeit.
+      required: [holderId, deadlineAt, durationMs, remainingMs, misses]
+      properties:
+        holderId:
+          type: string
+          description: The player whose time is running.
+        deadlineAt:
+          type: number
+          description: Server epoch ms when time runs out.
+        durationMs:
+          type: integer
+        remainingMs:
+          type: integer
+          description: >-
+            Time left when the server built this view. Count down from when
+            the view arrived, so a phone with a wrong clock still shows the
+            right time.
+        misses:
+          type: object
+          description: Consecutive timeouts per player id.
+          additionalProperties:
+            type: integer
+    DisconnectedPlayer:
+      type: object
+      required: [userId, remainingMs]
+      properties:
+        userId:
+          type: string
+        remainingMs:
+          type: integer
+          description: Time they have left to reconnect before they forfeit.
     MatchStateResponse:
       type: object
       required: [state]

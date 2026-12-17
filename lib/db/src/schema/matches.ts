@@ -46,6 +46,12 @@ export const matchesTable = pgTable("matches", {
   winnerUserId: varchar("winner_user_id").references(() => usersTable.id),
   botPersona: varchar("bot_persona", { length: 32 }),
   visibility: matchVisibilityEnum("visibility").notNull().default("private"),
+  /**
+   * Why a finished match ended: "win", "abandon" (a player tapped Leave),
+   * "timeout" (ran out of turn time twice) or "disconnect" (didn't come back
+   * in time). Null for matches finished before this column existed.
+   */
+  endReason: varchar("end_reason", { length: 16 }),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })

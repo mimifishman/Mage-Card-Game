@@ -16,6 +16,8 @@ export interface WsClient {
   matchId: string | null;
   /** True for the Quick Play searching screen's socket (`/ws?queue=quick`). */
   watchesQueue: boolean;
+  /** Epoch ms of the last protocol pong; 0 until the socket first answers one. */
+  lastPongAt: number;
 }
 
 /**
@@ -34,6 +36,20 @@ export function setQueueWatchListener(listener: QueueWatchListener | null): void
   queueWatchListener = listener;
 }
 
+/**
+ * Match presence hooks: when a player's last socket in a match room goes away,
+ * and when they come back. The disconnect-forfeit service registers these.
+ */
+export interface MatchPresenceListener {
+  joined(matchId: string, userId: string): void;
+  left(matchId: string, userId: string): void;
+}
+let presenceListener: MatchPresenceListener | null = null;
+
+export function setMatchPresenceListener(listener: MatchPresenceListener | null): void {
+  presenceListener = listener;
+}
+
 const clients = new Map<WebSocket, WsClient>();
 const matchRooms = new Map<string, Set<WebSocket>>();
 
@@ -46,7 +62,15 @@ const matchRooms = new Map<string, Set<WebSocket>>();
  * A protocol-level ws.ping() would not do: React Native's WebSocket never
  * surfaces pong frames to JS.
  */
-const HEARTBEAT_MS = 10_000;
+const HEARTBEAT_MS = envMs("WS_HEARTBEAT_MS", 10_000);
+/** A socket that answered pings before but has been silent this long is dead. */
+const DEAD_SOCKET_MS = envMs("WS_DEAD_SOCKET_MS", 35_000);
+
+/** Timing knob, overridable for local end-to-end runs. */
+function envMs(name: string, fallback: number): number {
+  const raw = Number(process.env[name]);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
 
 export function createWsServer(httpServer: Server): WebSocketServer {
   const wss = new WebSocketServer({
@@ -69,10 +93,20 @@ export function createWsServer(httpServer: Server): WebSocketServer {
 
   const heartbeat = setInterval(() => {
     const frame = JSON.stringify({ type: "ping", at: Date.now() });
-    for (const ws of clients.keys()) {
+    const now = Date.now();
+    for (const [ws, client] of clients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
+      // A half-open mobile socket never closes on its own, so a player who
+      // walked away would never count as disconnected. Phones' native
+      // WebSocket layers answer protocol pings; once a socket has answered
+      // one, stop trusting it when the answers stop.
+      if (client.lastPongAt > 0 && now - client.lastPongAt > DEAD_SOCKET_MS) {
+        ws.terminate();
+        continue;
+      }
       try {
         ws.send(frame);
+        ws.ping();
       } catch {
         // A send failure means the socket is going away; its close handler cleans up.
       }
@@ -98,8 +132,12 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
     userId: session.internalUserId,
     matchId: null,
     watchesQueue: urlParams.get("queue") === "quick",
+    lastPongAt: 0,
   };
   clients.set(ws, client);
+  ws.on("pong", () => {
+    client.lastPongAt = Date.now();
+  });
 
   ws.on("message", (raw) => {
     handleMessage(ws, client, raw.toString()).catch((err) => {
@@ -108,10 +146,10 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
   });
 
   ws.on("close", () => {
-    if (client.matchId) {
-      leaveRoom(ws, client.matchId);
-    }
     clients.delete(ws);
+    if (client.matchId) {
+      leaveRoom(ws, client.matchId, client.userId);
+    }
     if (client.watchesQueue && !hasQueueWatcher(client.userId)) {
       queueWatchListener?.closed(client.userId);
     }
@@ -192,14 +230,22 @@ async function resolveSession(req: IncomingMessage): Promise<AuthSession | null>
 }
 
 function joinRoom(ws: WebSocket, client: WsClient, matchId: string): void {
+  // The socket may have closed while its membership check was in flight;
+  // a closed socket must not be added (its close handler already ran).
+  if (ws.readyState !== WebSocket.OPEN) return;
   if (client.matchId && client.matchId !== matchId) {
-    leaveRoom(ws, client.matchId);
+    leaveRoom(ws, client.matchId, client.userId);
   }
   client.matchId = matchId;
   if (!matchRooms.has(matchId)) {
     matchRooms.set(matchId, new Set());
   }
   matchRooms.get(matchId)!.add(ws);
+  try {
+    presenceListener?.joined(matchId, client.userId);
+  } catch (err) {
+    logger.warn({ err, matchId }, "Presence listener failed on join");
+  }
 }
 
 async function authorizedJoinAndReconnect(ws: WebSocket, client: WsClient, matchId: string): Promise<boolean> {
@@ -267,11 +313,18 @@ async function pushCurrentState(ws: WebSocket, userId: string, matchId: string):
   }
 }
 
-function leaveRoom(ws: WebSocket, matchId: string): void {
+function leaveRoom(ws: WebSocket, matchId: string, userId: string): void {
   const room = matchRooms.get(matchId);
   if (room) {
     room.delete(ws);
     if (room.size === 0) matchRooms.delete(matchId);
+  }
+  if (!getConnectedUserIds(matchId).includes(userId)) {
+    try {
+      presenceListener?.left(matchId, userId);
+    } catch (err) {
+      logger.warn({ err, matchId }, "Presence listener failed on leave");
+    }
   }
 }
 

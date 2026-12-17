@@ -302,6 +302,12 @@ export const GetMatchResponse = zod.object({
       .describe(
         "How the match was made: private (invite code or vs-AI), quick (Quick Play auto-match) or open (open lobby table).",
       ),
+    endReason: zod
+      .enum(["win", "abandon", "timeout", "disconnect"])
+      .nullish()
+      .describe(
+        "Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect).",
+      ),
     botPersonaResolved: zod
       .enum(["aggressor", "controller", "economist"])
       .nullish()
@@ -323,8 +329,27 @@ export const GetMatchResponse = zod.object({
         .boolean()
         .optional()
         .describe("True when this seat is occupied by the AI opponent."),
+      result: zod
+        .enum(["win", "loss", "forfeit", "no_result"])
+        .nullish()
+        .describe(
+          "The player's result once decided. A forfeit can be decided while a 3-4 player game plays on.",
+        ),
     }),
   ),
+  disconnectedPlayers: zod
+    .array(
+      zod.object({
+        userId: zod.string(),
+        remainingMs: zod
+          .number()
+          .describe("Time they have left to reconnect before they forfeit."),
+      }),
+    )
+    .optional()
+    .describe(
+      "Public matches: players whose connection dropped, with the time they have left to come back before they forfeit.",
+    ),
 });
 
 /**
@@ -752,6 +777,26 @@ export const SubmitGameActionResponse = zod.object({
       .describe(
         "Debug\/testing aid — full hands of AI seats, revealed to every viewer so bot decisions can be inspected. Never populated for human players.",
       ),
+    turnClock: zod
+      .object({
+        holderId: zod.string().describe("The player whose time is running."),
+        deadlineAt: zod
+          .number()
+          .describe("Server epoch ms when time runs out."),
+        durationMs: zod.number(),
+        remainingMs: zod
+          .number()
+          .describe(
+            "Time left when the server built this view. Count down from when the view arrived, so a phone with a wrong clock still shows the right time.",
+          ),
+        misses: zod
+          .record(zod.string(), zod.number())
+          .describe("Consecutive timeouts per player id."),
+      })
+      .optional()
+      .describe(
+        "Turn clock for public matches (Quick Play, open tables); absent in friend and vs-AI matches. The player holding priority must act before it runs out, or the server ends their turn (or passes for them) and counts a miss. Two misses in a row forfeit.",
+      ),
   }),
   winnerUserId: zod.string().nullish(),
 });
@@ -1145,6 +1190,26 @@ export const GetMatchStateResponse = zod.object({
       .optional()
       .describe(
         "Debug\/testing aid — full hands of AI seats, revealed to every viewer so bot decisions can be inspected. Never populated for human players.",
+      ),
+    turnClock: zod
+      .object({
+        holderId: zod.string().describe("The player whose time is running."),
+        deadlineAt: zod
+          .number()
+          .describe("Server epoch ms when time runs out."),
+        durationMs: zod.number(),
+        remainingMs: zod
+          .number()
+          .describe(
+            "Time left when the server built this view. Count down from when the view arrived, so a phone with a wrong clock still shows the right time.",
+          ),
+        misses: zod
+          .record(zod.string(), zod.number())
+          .describe("Consecutive timeouts per player id."),
+      })
+      .optional()
+      .describe(
+        "Turn clock for public matches (Quick Play, open tables); absent in friend and vs-AI matches. The player holding priority must act before it runs out, or the server ends their turn (or passes for them) and counts a miss. Two misses in a row forfeit.",
       ),
   }),
 });

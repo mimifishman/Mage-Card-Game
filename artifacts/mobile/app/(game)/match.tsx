@@ -47,6 +47,8 @@ import BlockPanel from "@/components/game/BlockPanel";
 import DuelStage from "@/components/game/DuelStage";
 import DamageOrderModal from "@/components/game/DamageOrderModal";
 import ToastHost from "@/components/game/ToastHost";
+import TurnClockPill, { Countdown } from "@/components/game/TurnClockPill";
+import { localDeadline } from "@/lib/turnClock";
 import { QuickPlayInviteBanner } from "@/components/QuickPlayInviteBanner";
 import { usePlayersSearching } from "@/lib/usePlayersSearching";
 import type { Toast } from "@/components/game/ToastHost";
@@ -258,6 +260,18 @@ export default function MatchScreen() {
   // results screen can go straight to that room.
   const rematchMatchIdRef = useRef<string | null>(null);
   const [gameOverReveal, setGameOverReveal] = useState<{ winnerUserId: string | null } | null>(null);
+  // Why a no-winner match ended, from the game_over frame (timeout /
+  // disconnect forfeits), handed to the results screen.
+  const endInfoRef = useRef<{ reason?: string; forfeitUserId?: string } | null>(null);
+
+  // Public matches: opponents whose connection dropped -> local epoch ms when
+  // they forfeit unless they come back.
+  const [disconnected, setDisconnected] = useState<Record<string, number>>({});
+  // Fresh values for the long-lived socket handler.
+  const displayNamesRef = useRef<Record<string, string>>({});
+  displayNamesRef.current = displayNames;
+  const myIdRef = useRef("");
+  myIdRef.current = user?.id ?? "";
 
   // Duel tracking: snapshot each duel when it starts so we can diff courts +
   // life when it ends and explain the outcome. completedDuels feeds the ✓
@@ -411,6 +425,8 @@ export default function MatchScreen() {
           winnerUserId: winnerUserId ?? "",
           players: playersParamRef.current,
           ...(rematchMatchIdRef.current ? { rematchMatchId: rematchMatchIdRef.current } : {}),
+          ...(endInfoRef.current?.reason ? { endReason: endInfoRef.current.reason } : {}),
+          ...(endInfoRef.current?.forfeitUserId ? { forfeitUserId: endInfoRef.current.forfeitUserId } : {}),
         },
       });
     },
@@ -440,6 +456,76 @@ export default function MatchScreen() {
       beginGameOver(matchData.match.winnerUserId ?? null);
     }
   }, [matchData?.match?.status, matchData?.match?.winnerUserId, beginGameOver]);
+
+  // Turn clock and connection notices (public matches only). Reads names and
+  // the viewer's id through refs: the socket handler outlives renders.
+  const handleClockFrame = useCallback(
+    (msg: { type: string; userId?: string; misses?: number; maxMisses?: number; remainingMs?: number; reason?: string }) => {
+      const uid = msg.userId;
+      if (!uid) return;
+      const mine = uid === myIdRef.current;
+      const name = displayNamesRef.current[uid] ?? "Your opponent";
+      switch (msg.type) {
+        case "turn_timeout": {
+          const max = msg.maxMisses ?? 2;
+          const misses = msg.misses ?? 1;
+          if (mine) {
+            if (misses < max) {
+              showToast("Time ran out, so your turn was played for you. Miss one more in a row and you forfeit.", "error");
+            }
+          } else {
+            showToast(`${name} ran out of time`, "info");
+          }
+          pushEvent(Colors.textMuted, mine ? "You ran out of time" : `${name} ran out of time`);
+          break;
+        }
+        case "player_disconnected":
+          if (mine) break;
+          setDisconnected((prev) => ({ ...prev, [uid]: Date.now() + (msg.remainingMs ?? 60_000) }));
+          pushEvent(Colors.textMuted, `${name} disconnected`);
+          break;
+        case "player_reconnected":
+          if (mine) break;
+          setDisconnected((prev) => {
+            const { [uid]: _gone, ...rest } = prev;
+            return rest;
+          });
+          showToast(`${name} is back`, "success");
+          pushEvent(Colors.textMuted, `${name} reconnected`);
+          break;
+        case "player_forfeited":
+          setDisconnected((prev) => {
+            const { [uid]: _gone, ...rest } = prev;
+            return rest;
+          });
+          if (!mine) {
+            const why = msg.reason === "timeout" ? "ran out of time twice" : "didn't reconnect in time";
+            showToast(`${name} forfeited (${why})`, "info");
+            pushEvent(Colors.textMuted, `${name} forfeited — ${why}`);
+          }
+          break;
+      }
+    },
+    [showToast, pushEvent],
+  );
+
+  // Pick up who is disconnected when we (re)open the match.
+  useEffect(() => {
+    const list = matchData?.disconnectedPlayers;
+    if (!list) return;
+    const now = Date.now();
+    const next: Record<string, number> = {};
+    for (const d of list) {
+      if (d.userId !== myIdRef.current) next[d.userId] = now + d.remainingMs;
+    }
+    setDisconnected(next);
+  }, [matchData?.disconnectedPlayers]);
+
+  // Local deadline for the turn clock, counted from when this view arrived.
+  const clockDeadline = useMemo(
+    () => (gameState?.turnClock ? localDeadline(gameState.turnClock.remainingMs, Date.now()) : null),
+    [gameState?.turnClock],
+  );
 
   // Real-time state over WebSocket. The server already pushes a per-player
   // view on every action (state_update / game_started / game_over) plus a
@@ -487,7 +573,14 @@ export default function MatchScreen() {
             winnerUserId?: string | null;
             matchId?: string;
             lastAction?: { actorUserId: string; action: GameActionRequest };
+            userId?: string;
+            misses?: number;
+            maxMisses?: number;
+            remainingMs?: number;
+            reason?: string;
+            forfeitUserId?: string;
           };
+          handleClockFrame(msg);
           if (
             (msg.type === "state_update" || msg.type === "game_over") &&
             msg.lastAction &&
@@ -506,6 +599,9 @@ export default function MatchScreen() {
             setGameState(msg.state);
           }
           if (msg.type === "game_over") {
+            if (msg.reason || msg.forfeitUserId) {
+              endInfoRef.current = { reason: msg.reason, forfeitUserId: msg.forfeitUserId };
+            }
             beginGameOver(msg.winnerUserId ?? null);
           }
           // If the other player starts a rematch while we're lingering on the
@@ -2228,6 +2324,12 @@ export default function MatchScreen() {
     ? "Choosing attackers"
     : PHASE_LABELS[phase] ?? phase.replace(/_/g, " ");
 
+  // One missed turn already and the clock is on me again: warn.
+  const myClockWarning =
+    !!gameState.turnClock &&
+    gameState.turnClock.holderId === myId &&
+    (gameState.turnClock.misses[myId] ?? 0) >= 1;
+
   const headerLine = isMyTurn
     ? `Turn ${gameState.turnNumber} — Your turn`
     : `Turn ${gameState.turnNumber} — ${activePlayerName}'s turn`;
@@ -2251,8 +2353,40 @@ export default function MatchScreen() {
             <Text style={styles.headerPhase}>  ·  {phaseLabel}</Text>
           </Text>
         </View>
-        <View style={styles.menuBtn} />
+        {gameState.turnClock && clockDeadline && !gameOverReveal ? (
+          <TurnClockPill
+            deadline={clockDeadline}
+            isMine={gameState.turnClock.holderId === myId}
+            color={colorOf(gameState.turnClock.holderId)}
+            testID="turn-clock"
+          />
+        ) : (
+          <View style={styles.menuBtn} />
+        )}
       </View>
+
+      {/* Public matches: who dropped, and a nudge after a missed turn. */}
+      {!gameOverReveal && (Object.keys(disconnected).length > 0 || myClockWarning) && (
+        <View style={styles.clockNotices} pointerEvents="none">
+          {Object.entries(disconnected).map(([uid, deadline]) => (
+            <View key={uid} style={styles.clockNotice} testID="reconnect-notice">
+              <Ionicons name="cloud-offline-outline" size={13} color={Colors.textSecondary} />
+              <Text style={styles.clockNoticeText} numberOfLines={1}>
+                Waiting for {displayNames[uid] ?? "your opponent"} to reconnect ·{" "}
+                <Countdown deadline={deadline} style={styles.clockNoticeTime} />
+              </Text>
+            </View>
+          ))}
+          {myClockWarning && (
+            <View style={[styles.clockNotice, styles.clockNoticeWarn]} testID="missed-turn-warning">
+              <Ionicons name="alert-circle-outline" size={13} color={Colors.accentRedSoft} />
+              <Text style={[styles.clockNoticeText, { color: Colors.accentRedSoft }]} numberOfLines={2}>
+                You missed your last turn. Play before the clock runs out or you forfeit.
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
 
       {showMenu && (
         <View style={[styles.menuDropdown, { top: topInset + 40 }]}>
@@ -2943,6 +3077,37 @@ export default function MatchScreen() {
 }
 
 const styles = StyleSheet.create({
+  clockNotices: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    gap: 4,
+    zIndex: 15,
+  },
+  clockNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(24,24,54,0.92)",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  clockNoticeWarn: {
+    borderColor: "rgba(229,57,53,0.6)",
+    backgroundColor: "rgba(58,16,22,0.92)",
+  },
+  clockNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.textSecondary,
+  },
+  clockNoticeTime: {
+    fontFamily: "Inter_700Bold",
+    color: Colors.textPrimary,
+  },
   quickInviteWrap: {
     position: "absolute",
     left: 12,

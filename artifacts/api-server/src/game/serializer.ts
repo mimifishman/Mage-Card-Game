@@ -43,6 +43,33 @@ export interface PlayerGameView {
   interruptStack?: InterruptStackState;
   /** Debug/testing aid: full hands of AI seats, revealed to every viewer. */
   revealedHands?: Record<string, CardId[]>;
+  /** Turn clock (public matches only). */
+  turnClock?: TurnClockView;
+}
+
+export interface TurnClockView {
+  holderId: string;
+  deadlineAt: number;
+  durationMs: number;
+  /**
+   * Time left when this view was built. Clients count down from the moment
+   * they receive it, so a phone whose clock is off still shows the right time.
+   */
+  remainingMs: number;
+  /** Consecutive timeouts per player (2 = forfeit). */
+  misses: Record<string, number>;
+}
+
+function serializeTurnClock(state: GameState, now: number): TurnClockView | undefined {
+  const clock = state.turnClock;
+  if (!clock || clock.deadlineAt <= 0) return undefined;
+  return {
+    holderId: clock.holderId,
+    deadlineAt: clock.deadlineAt,
+    durationMs: clock.durationMs,
+    remainingMs: Math.max(0, clock.deadlineAt - now),
+    misses: clock.misses,
+  };
 }
 
 function serializePlayer(player: PlayerState, mine: CardId[]): PublicPlayerState {
@@ -109,6 +136,7 @@ export function buildPlayerView(
     duelQueue: state.duelQueue,
     interruptStack: state.interruptStack,
     revealedHands,
+    turnClock: serializeTurnClock(state, Date.now()),
   };
 }
 
