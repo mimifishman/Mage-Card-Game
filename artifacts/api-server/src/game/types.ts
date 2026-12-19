@@ -276,6 +276,30 @@ export interface GameState {
   /** True once any duel phase in this combat has been shown to clients (across the whole duel queue). */
   combatDuelShownAccum?: boolean;
   interruptStack?: InterruptStackState;
+  /**
+   * Turn clock for public (Quick Play / open table) matches; absent in friend
+   * and vs-AI matches, which have no clock. See game/turnClock.ts.
+   */
+  turnClock?: TurnClock;
+}
+
+/**
+ * Whoever holds priority (getTurnHolderId) must act before deadlineAt. The
+ * deadline restarts whenever the holder or the turn changes. When it passes,
+ * the server acts for the holder (ends the turn, passes the block or duel) and
+ * counts a miss; MAX_MISSED_TURNS misses in a row forfeit the player. Any
+ * action of the player's own resets their count.
+ */
+export interface TurnClock {
+  holderId: string;
+  turnNumber: number;
+  /** Epoch ms when the holder's time started. */
+  startedAt: number;
+  /** Epoch ms when the holder's time runs out. */
+  deadlineAt: number;
+  durationMs: number;
+  /** Consecutive timeouts per player. */
+  misses: Record<string, number>;
 }
 
 export type Result<T, E extends string = string> =

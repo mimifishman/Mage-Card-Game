@@ -24,6 +24,7 @@ import { SELECTABLE_PERSONA_KEYS, RANDOM_PERSONA_KEY, personaForMatch } from "..
 import { withMatchLock } from "../lib/matchLock";
 import { quickPlayQueue } from "../services/quickPlay";
 import { getOrCreateRematch } from "../services/rematch";
+import { disconnectedPlayers } from "../services/disconnects";
 
 type MatchPlayersData = NonNullable<Awaited<ReturnType<typeof getMatchWithPlayers>>>;
 
@@ -151,6 +152,7 @@ router.get("/:id", async (req: Request, res: Response) => {
         winnerUserId: data.match.winnerUserId,
         botPersona: data.match.botPersona,
         visibility: data.match.visibility,
+        endReason: data.match.endReason,
         // "random" resolves per match id, so rematches roll a fresh persona;
         // expose the resolved key so the client can show which mage is playing.
         botPersonaResolved:
@@ -160,12 +162,20 @@ router.get("/:id", async (req: Request, res: Response) => {
         startedAt: data.match.startedAt,
         finishedAt: data.match.finishedAt,
       },
+      // Public matches: players whose connection dropped, with time left to return.
+      disconnectedPlayers: disconnectedPlayers(id).map((d) => ({
+        userId: d.userId,
+        remainingMs: Math.max(0, d.deadlineAt - Date.now()),
+      })),
       players: data.players.map((p) => ({
         userId: p.userId,
         displayName: p.displayName,
         turnOrder: p.turnOrder,
         life: p.life,
         isEliminated: p.isEliminated,
+        // win | loss | forfeit | no_result once decided (a forfeit can be
+        // decided while a 3-4 player game plays on); null before that.
+        result: p.result,
         joinedAt: p.joinedAt,
         isBot: isBotProviderId(p.providerUserId),
       })),
@@ -269,10 +279,9 @@ router.post("/:id/actions", async (req: Request, res: Response) => {
         return;
       }
 
-      const newState = result.value;
       const bots = botUserIds(matchData);
+      const { winner, state: newState } = await applyResultAndBroadcast(id, userId, action, result.value, bots);
       const myView = buildPlayerView(newState, userId, bots);
-      const winner = await applyResultAndBroadcast(id, userId, action, newState, bots);
 
       if (winner !== undefined) {
         res.json({ ok: true, phase: newState.phase, state: myView, winnerUserId: winner });
@@ -367,7 +376,7 @@ router.post("/:id/abandon", async (req: Request, res: Response) => {
     const winnerUserId: string | null = null;
 
     const finished = await withMatchLock(id, () =>
-      finishMatch(id, winnerUserId, { forfeitUserId: userId }),
+      finishMatch(id, winnerUserId, { forfeitUserId: userId, reason: "abandon" }),
     );
     if (!finished) {
       res.status(409).json({ error: "Match is already finished" });

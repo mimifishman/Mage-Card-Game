@@ -143,6 +143,20 @@ export interface JoinMatchRequest {
   inviteCode: string;
 }
 
+/**
+ * The player's result once decided. A forfeit can be decided while a 3-4 player game plays on.
+ */
+export type MatchPlayerResult =
+  | (typeof MatchPlayerResult)[keyof typeof MatchPlayerResult]
+  | null;
+
+export const MatchPlayerResult = {
+  win: "win",
+  loss: "loss",
+  forfeit: "forfeit",
+  no_result: "no_result",
+} as const;
+
 export interface MatchPlayer {
   userId: string;
   displayName: string;
@@ -152,6 +166,8 @@ export interface MatchPlayer {
   joinedAt: string;
   /** True when this seat is occupied by the AI opponent. */
   isBot?: boolean;
+  /** The player's result once decided. A forfeit can be decided while a 3-4 player game plays on. */
+  result?: MatchPlayerResult;
 }
 
 export type MatchDetailsStatus =
@@ -178,6 +194,20 @@ export const MatchDetailsBotPersona = {
 } as const;
 
 /**
+ * Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect).
+ */
+export type MatchDetailsEndReason =
+  | (typeof MatchDetailsEndReason)[keyof typeof MatchDetailsEndReason]
+  | null;
+
+export const MatchDetailsEndReason = {
+  win: "win",
+  abandon: "abandon",
+  timeout: "timeout",
+  disconnect: "disconnect",
+} as const;
+
+/**
  * The concrete persona actually playing this match. Equal to botPersona for direct choices; for botPersona="random" this is the per-match resolved persona (re-rolled on each rematch).
  */
 export type MatchDetailsBotPersonaResolved =
@@ -201,15 +231,25 @@ export interface MatchDetails {
   /** The bot style chosen for this vs-AI match, or null when unset (multiplayer matches, or legacy hash-based persona selection). */
   botPersona?: MatchDetailsBotPersona;
   visibility?: MatchVisibility;
+  /** Why a finished match ended: a win, a player leaving (abandon), running out of turn time twice (timeout) or not reconnecting in time (disconnect). */
+  endReason?: MatchDetailsEndReason;
   /** The concrete persona actually playing this match. Equal to botPersona for direct choices; for botPersona="random" this is the per-match resolved persona (re-rolled on each rematch). */
   botPersonaResolved?: MatchDetailsBotPersonaResolved;
   startedAt?: string | null;
   finishedAt?: string | null;
 }
 
+export interface DisconnectedPlayer {
+  userId: string;
+  /** Time they have left to reconnect before they forfeit. */
+  remainingMs: number;
+}
+
 export interface MatchDetailsResponse {
   match: MatchDetails;
   players: MatchPlayer[];
+  /** Public matches: players whose connection dropped, with the time they have left to come back before they forfeit. */
+  disconnectedPlayers?: DisconnectedPlayer[];
 }
 
 export interface StartMatchResponse {
@@ -482,6 +522,26 @@ export type PlayerGameViewPlayers = { [key: string]: PublicPlayerState };
  */
 export type PlayerGameViewRevealedHands = { [key: string]: string[] };
 
+/**
+ * Consecutive timeouts per player id.
+ */
+export type TurnClockMisses = { [key: string]: number };
+
+/**
+ * Turn clock for public matches (Quick Play, open tables); absent in friend and vs-AI matches. The player holding priority must act before it runs out, or the server ends their turn (or passes for them) and counts a miss. Two misses in a row forfeit.
+ */
+export interface TurnClock {
+  /** The player whose time is running. */
+  holderId: string;
+  /** Server epoch ms when time runs out. */
+  deadlineAt: number;
+  durationMs: number;
+  /** Time left when the server built this view. Count down from when the view arrived, so a phone with a wrong clock still shows the right time. */
+  remainingMs: number;
+  /** Consecutive timeouts per player id. */
+  misses: TurnClockMisses;
+}
+
 export interface PlayerGameView {
   matchId: string;
   phase: PlayerGameViewPhase;
@@ -512,6 +572,7 @@ export interface PlayerGameView {
   interruptStack?: InterruptStack;
   /** Debug/testing aid — full hands of AI seats, revealed to every viewer so bot decisions can be inspected. Never populated for human players. */
   revealedHands?: PlayerGameViewRevealedHands;
+  turnClock?: TurnClock;
 }
 
 export interface MatchStateResponse {

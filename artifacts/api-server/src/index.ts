@@ -2,6 +2,10 @@ import { createServer } from "http";
 import app from "./app";
 import { createWsServer } from "./ws/manager";
 import { logger } from "./lib/logger";
+// Side-effect imports: these register their hooks (turn clock timeouts,
+// disconnect forfeits) with the timer and WebSocket modules.
+import { resumeTurnClocks } from "./services/turnClock";
+import "./services/disconnects";
 
 const rawPort = process.env["PORT"];
 
@@ -22,6 +26,9 @@ createWsServer(httpServer);
 
 httpServer.listen(port, () => {
   logger.info({ port }, "Server listening");
+  resumeTurnClocks().catch((err) => {
+    logger.error({ err }, "Failed to resume turn clocks");
+  });
 });
 
 httpServer.on("error", (err) => {

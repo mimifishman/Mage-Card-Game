@@ -19,6 +19,8 @@ import type { GameAction } from "../game/actions";
 import { broadcastViews } from "../game/serializer";
 import { sendToUser } from "../ws/manager";
 import { isBotProviderId } from "../repositories/botRepository";
+import { startTurnClock, syncTurnClock, turnClockDurationMs } from "../game/turnClock";
+import { armTurnClock } from "./turnClockTimers";
 
 /**
  * Builds the initial engine state for a match and marks it started. Performs
@@ -45,12 +47,18 @@ export async function initializeAndStartMatch(matchId: string): Promise<Result<G
   const withHands = dealInitialHands(withFirst.value);
   if (!withHands.ok) return withHands;
 
-  const engineState = withHands.value;
-  await startMatch(matchId, engineState);
-
   const botIds = data.players
     .filter((p) => isBotProviderId(p.providerUserId))
     .map((p) => p.userId);
+
+  // Public matches (Quick Play, open tables) between people get a turn clock.
+  // Friend and vs-AI matches keep today's untimed play.
+  const timed = data.match.visibility !== "private" && botIds.length === 0;
+  const engineState = timed
+    ? startTurnClock(withHands.value, Date.now(), turnClockDurationMs())
+    : withHands.value;
+  await startMatch(matchId, engineState);
+  armTurnClock(matchId, engineState);
 
   broadcastViews(
     engineState,
@@ -67,16 +75,22 @@ export async function initializeAndStartMatch(matchId: string): Promise<Result<G
 /**
  * Shared post-action tail used by both the human action route and the bot
  * runner: persist the new state, log the action, finish the match when it's
- * over, and push per-player views over WebSocket. Returns the winner's user
- * id when the game ended (null = no winner recorded), undefined otherwise.
+ * over, and push per-player views over WebSocket. Also keeps the turn clock
+ * (public matches) in step. Returns the saved state, and the winner's user id
+ * when the game ended (null = no winner recorded), undefined otherwise.
  */
 export async function applyResultAndBroadcast(
   matchId: string,
   actorUserId: string,
   action: GameAction,
-  newState: GameState,
+  actionState: GameState,
   revealHandsFor?: string[],
-): Promise<string | null | undefined> {
+  opts: { timedOut?: boolean } = {},
+): Promise<{ winner: string | null | undefined; state: GameState }> {
+  const newState = syncTurnClock(actionState, Date.now(), {
+    actorId: actorUserId,
+    timedOut: opts.timedOut,
+  });
   const playerIds = Object.keys(newState.players);
 
   // Every card involved in a resolved action is public information by the
@@ -113,8 +127,9 @@ export async function applyResultAndBroadcast(
       },
       revealHandsFor,
     );
+    armTurnClock(matchId, newState); // clears it: the game is over
 
-    return winner ?? null;
+    return { winner: winner ?? null, state: newState };
   }
 
   await Promise.all([
@@ -130,6 +145,7 @@ export async function applyResultAndBroadcast(
     },
     revealHandsFor,
   );
+  armTurnClock(matchId, newState);
 
-  return undefined;
+  return { winner: undefined, state: newState };
 }

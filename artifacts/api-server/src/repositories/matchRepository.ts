@@ -6,7 +6,7 @@ import {
   gameActionsLogTable,
   usersTable,
 } from "@workspace/db/schema";
-import { eq, and, or, inArray, sql } from "drizzle-orm";
+import { eq, and, or, inArray, isNull, sql } from "drizzle-orm";
 import type { GameState as EngineGameState } from "../game/types";
 import type { GameAction } from "../game/actions";
 import type { MatchResult } from "@workspace/db/schema";
@@ -89,6 +89,7 @@ export async function getMatchWithPlayers(matchId: string) {
       turnOrder: matchPlayersTable.turnOrder,
       life: matchPlayersTable.life,
       isEliminated: matchPlayersTable.isEliminated,
+      result: matchPlayersTable.result,
       joinedAt: matchPlayersTable.joinedAt,
       displayName: usersTable.displayName,
       providerUserId: usersTable.providerUserId,
@@ -259,10 +260,12 @@ export async function saveEngineState(matchId: string, engineState: EngineGameSt
  * is left alone, so two racing finish paths can't record results twice.
  * Returns true when this call is the one that finished the match.
  */
+export type MatchEndReason = "win" | "abandon" | "timeout" | "disconnect";
+
 export async function finishMatch(
   matchId: string,
   winnerUserId: string | null,
-  opts: { forfeitUserId?: string | null } = {},
+  opts: { forfeitUserId?: string | null; reason?: MatchEndReason } = {},
 ): Promise<boolean> {
   const finished = await db.transaction(async (tx) => {
     const [current] = await tx
@@ -274,14 +277,21 @@ export async function finishMatch(
 
     await tx
       .update(matchesTable)
-      .set({ status: "finished", finishedAt: new Date(), winnerUserId })
+      .set({
+        status: "finished",
+        finishedAt: new Date(),
+        winnerUserId,
+        endReason: opts.reason ?? (winnerUserId ? "win" : null),
+      })
       .where(eq(matchesTable.id, matchId));
 
     if (current.status === "in_progress") {
+      // Players who already have a result (forfeited out of a 3-4 player game
+      // that played on) keep it.
       const players = await tx
         .select({ userId: matchPlayersTable.userId })
         .from(matchPlayersTable)
-        .where(eq(matchPlayersTable.matchId, matchId));
+        .where(and(eq(matchPlayersTable.matchId, matchId), isNull(matchPlayersTable.result)));
       await writeMatchResults(
         tx,
         matchId,
@@ -292,6 +302,21 @@ export async function finishMatch(
   });
   if (finished) emitMatchFinished(matchId);
   return finished;
+}
+
+/**
+ * Records one player's result while the match goes on without them (a
+ * forfeit out of a 3-4 player game). finishMatch leaves it alone later.
+ */
+export async function setPlayerResult(
+  matchId: string,
+  userId: string,
+  result: MatchResult,
+): Promise<void> {
+  await db
+    .update(matchPlayersTable)
+    .set({ result })
+    .where(and(eq(matchPlayersTable.matchId, matchId), eq(matchPlayersTable.userId, userId)));
 }
 
 /** Writes match_players.result for each listed player of one match. */
@@ -358,6 +383,8 @@ export async function getActiveMatchForUser(userId: string): Promise<string | nu
       and(
         eq(matchPlayersTable.userId, userId),
         eq(matchesTable.status, "in_progress"),
+        // A player who forfeited out of a game that plays on is done with it.
+        isNull(matchPlayersTable.result),
       ),
     )
     .limit(1);
@@ -387,6 +414,7 @@ export async function getOpenMatchesForUser(
       and(
         eq(matchPlayersTable.userId, userId),
         or(eq(matchesTable.status, "waiting"), eq(matchesTable.status, "in_progress")),
+        isNull(matchPlayersTable.result),
       ),
     );
 
